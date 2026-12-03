@@ -7,10 +7,11 @@
   </head>
   <body>
     <div id="app">
-      <div id="main-stage"></div>
+      <div id="main-stage">
+        <iframe id="stage-frame" allow="camera; microphone"></iframe>
+      </div>
       <div id="vfx-rail"></div>
     </div>
-    <video id="webcam" playsinline autoplay muted></video>
     <canvas id="cursor-layer"></canvas>
     <script type="module" src="/src/main.js"></script>
   </body>
