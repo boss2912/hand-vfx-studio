@@ -3,6 +3,10 @@
   --radius-md: 12px;
   --radius-sm: 8px;
   --border-thick: 3px solid #000000;
+  --left-drawer-w: clamp(236px, 21vw, 300px);
+  --right-drawer-w: clamp(220px, 20vw, 290px);
+  --slide-dur: 0.28s;
+  --slide-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 *,
@@ -64,43 +68,69 @@ body {
   border-color: #000000;
 }
 
-.side-drawer {
+.drawer-slot {
   flex: 0 0 auto;
+  height: 100%;
+  overflow: hidden;
+  visibility: visible;
+  contain: layout paint;
+  will-change: width, margin;
+  transition:
+    width var(--slide-dur) var(--slide-ease),
+    margin var(--slide-dur) var(--slide-ease),
+    visibility 0s linear 0s;
+}
+
+.drawer-slot--left {
+  width: var(--left-drawer-w);
+  margin-right: 16px;
+}
+
+.drawer-slot--right {
+  width: var(--right-drawer-w);
+  margin-left: 16px;
+}
+
+.drawer-slot.is-collapsed {
+  width: 0;
+  margin-left: 0;
+  margin-right: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    width var(--slide-dur) var(--slide-ease),
+    margin var(--slide-dur) var(--slide-ease),
+    visibility 0s linear var(--slide-dur);
+}
+
+.side-drawer {
   height: 100%;
   border: var(--border-thick);
   border-radius: var(--radius-xl);
   background-color: #ffffff;
   overflow: hidden;
-  transition:
-    width 0.26s cubic-bezier(0.22, 1, 0.36, 1),
-    margin 0.26s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.18s ease,
-    border-width 0.18s ease;
+  backface-visibility: hidden;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--slide-dur) var(--slide-ease);
 }
 
 #left-drawer {
-  width: clamp(236px, 21vw, 300px);
-  margin-right: 16px;
+  width: var(--left-drawer-w);
   padding: 16px;
 }
 
 #right-drawer {
-  width: clamp(220px, 20vw, 290px);
-  margin-left: 16px;
+  width: var(--right-drawer-w);
   padding: 12px;
 }
 
-.side-drawer.is-collapsed {
-  width: 0 !important;
-  min-width: 0 !important;
-  margin-left: 0 !important;
-  margin-right: 0 !important;
-  padding-left: 0 !important;
-  padding-right: 0 !important;
-  border-width: 0 !important;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
+.drawer-slot--left.is-collapsed #left-drawer {
+  transform: translate3d(-100%, 0, 0);
+}
+
+.drawer-slot--right.is-collapsed #right-drawer {
+  transform: translate3d(100%, 0, 0);
 }
 
 .drawer-inner {
@@ -121,14 +151,18 @@ body {
   background-color: #000000;
   overflow: hidden;
   isolation: isolate;
+  contain: paint;
 }
 
 #stage-frame {
-  display: block;
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(100vw - 94px);
+  height: calc(100vh - 38px);
+  transform: translate3d(-50%, -50%, 0);
+  backface-visibility: hidden;
   border: 0;
-  border-radius: calc(var(--radius-xl) - 3px);
   background-color: #000000;
 }
 

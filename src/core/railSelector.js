@@ -17,11 +17,17 @@ export class RailSelector {
     this.videoAspect = 16 / 9;
     this.lastPreviewMs = 0;
 
-    // Shared 128x80 offscreen buffer holding mirrored live camera (or animated fallback)
+    // Shared 128x80 offscreen GPU canvas holding mirrored live camera (or animated fallback)
     this.bufCanvas = document.createElement('canvas');
     this.bufCanvas.width = BUF_W;
     this.bufCanvas.height = BUF_H;
-    this.bufCtx = this.bufCanvas.getContext('2d', { willReadFrequently: true });
+    this.bufCtx = this.bufCanvas.getContext('2d');
+
+    // Tiny 14x5 readback buffer strictly for ASCII card luminance sampling (70 px vs 10,240 px)
+    this.asciiCanvas = document.createElement('canvas');
+    this.asciiCanvas.width = 14;
+    this.asciiCanvas.height = 5;
+    this.asciiCtx = this.asciiCanvas.getContext('2d', { willReadFrequently: true });
     this.cachedFramePixels = null;
 
     this.cards = [];
@@ -127,7 +133,8 @@ export class RailSelector {
       ctx.fill();
     }
 
-    this.cachedFramePixels = ctx.getImageData(0, 0, BUF_W, BUF_H).data;
+    this.asciiCtx.drawImage(this.bufCanvas, 0, BUF_H * 0.3, BUF_W, BUF_H * 0.4, 0, 0, 14, 5);
+    this.cachedFramePixels = this.asciiCtx.getImageData(0, 0, 14, 5).data;
   }
 
   drawLiveCardEffect(item, timeSec) {
@@ -172,9 +179,7 @@ export class RailSelector {
       const pixels = this.cachedFramePixels;
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
-          const sx = Math.floor(((c + 0.5) / cols) * (BUF_W - 1));
-          const sy = Math.floor((0.3 + ((r + 0.5) / rows) * 0.4) * (BUF_H - 1));
-          const pIdx = (sy * BUF_W + sx) * 4;
+          const pIdx = (r * cols + c) * 4;
           const lum = pixels
             ? (pixels[pIdx] * 0.3 + pixels[pIdx + 1] * 0.59 + pixels[pIdx + 2] * 0.11) / 255
             : 0.5;

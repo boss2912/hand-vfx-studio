@@ -8,23 +8,27 @@
   <body>
     <div id="app">
       <button id="toggle-left-btn" class="drawer-toggle" type="button" aria-label="Toggle camera devices" aria-expanded="false">&gt;</button>
-      <aside id="left-drawer" class="side-drawer is-collapsed" aria-hidden="true">
-        <div class="drawer-inner drawer-inner--left">
-          <div class="drawer-header">
-            <span class="drawer-title">Cameras</span>
-            <span id="camera-count" class="camera-count-badge">0</span>
+      <div id="left-slot" class="drawer-slot drawer-slot--left is-collapsed" aria-hidden="true">
+        <aside id="left-drawer" class="side-drawer">
+          <div class="drawer-inner drawer-inner--left">
+            <div class="drawer-header">
+              <span class="drawer-title">Cameras</span>
+              <span id="camera-count" class="camera-count-badge">0</span>
+            </div>
+            <div id="camera-list" class="camera-list"></div>
           </div>
-          <div id="camera-list" class="camera-list"></div>
-        </div>
-      </aside>
+        </aside>
+      </div>
       <main id="main-stage">
         <iframe id="stage-frame" allow="camera; microphone"></iframe>
       </main>
-      <aside id="right-drawer" class="side-drawer is-collapsed" aria-hidden="true">
-        <div class="drawer-inner drawer-inner--right">
-          <div id="vfx-rail"></div>
-        </div>
-      </aside>
+      <div id="right-slot" class="drawer-slot drawer-slot--right is-collapsed" aria-hidden="true">
+        <aside id="right-drawer" class="side-drawer">
+          <div class="drawer-inner drawer-inner--right">
+            <div id="vfx-rail"></div>
+          </div>
+        </aside>
+      </div>
       <button id="toggle-right-btn" class="drawer-toggle" type="button" aria-label="Toggle VFX previews" aria-expanded="false">&lt;</button>
     </div>
     <video id="shared-webcam" playsinline autoplay muted></video>

@@ -7,6 +7,7 @@ export class DeviceDrawer {
     this.countEl = countEl;
     this.listEl = listEl;
     this.sharedCamera = sharedCamera;
+    this.lastRenderKey = '';
 
     this.unsubscribe = this.sharedCamera.subscribe((state) => {
       this.render(state);
@@ -14,6 +15,19 @@ export class DeviceDrawer {
   }
 
   render(state) {
+    const nextKey = JSON.stringify({
+      count: state.count,
+      devices: state.devices,
+      switchingDeviceId: state.switchingDeviceId,
+      w: state.meta?.width || 0,
+      h: state.meta?.height || 0,
+      err: state.meta?.error || null,
+    });
+    if (nextKey === this.lastRenderKey) {
+      return;
+    }
+    this.lastRenderKey = nextKey;
+
     if (this.countEl) {
       this.countEl.textContent = String(state.count);
     }
