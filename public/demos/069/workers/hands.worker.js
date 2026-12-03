@@ -19,7 +19,7 @@ self.onmessage = async (ev) => {
   const MODEL_PATH = self.location.origin + "/mediapipe/models/hand_landmarker.task";
   const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
 
-  const numHands = Math.min(options?.numHands ?? 2, 2);
+  const numHands = 1;
   const minDet = options?.minDet ?? 0.5;
   const minPres = options?.minPres ?? 0.5;
   const minTrk = options?.minTrk ?? 0.5;

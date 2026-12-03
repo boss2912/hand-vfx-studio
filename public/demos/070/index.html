@@ -40,42 +40,7 @@
     });
   }
 
-  var OrigWorker = window.Worker;
-  if (OrigWorker) {
-    window.Worker = function (scriptURL, options) {
-      var w = new OrigWorker(scriptURL, options);
-      w.addEventListener("message", function (ev) {
-        var d = ev && ev.data;
-        if (d && d.type === "tips" && Array.isArray(d.tips)) {
-          var hands = [];
-          for (var i = 0; i < d.tips.length; i++) {
-            var item = d.tips[i];
-            if (!item) continue;
-            var ix = item.idx ? item.idx.x : item.x;
-            var iy = item.idx ? item.idx.y : item.y;
-            if (typeof ix !== "number" || typeof iy !== "number") continue;
-            var pinching = false;
-            if (item.th && typeof item.th.x === "number" && typeof item.th.y === "number") {
-              var dx = ix - item.th.x;
-              var dy = iy - item.th.y;
-              pinching = Math.hypot(dx, dy) < 0.065;
-            }
-            hands.push({
-              id: item.id != null ? item.id : i,
-              x: 1.0 - ix,
-              y: iy,
-              isPinching: pinching
-            });
-          }
-          try {
-            var va = (d.fw && d.fh) ? (d.fw / d.fh) : 1.7778; window.parent.postMessage({ type: "vfx-hand-tips", hands: hands, videoAspect: va, nowMs: d.nowMs || performance.now() }, "*");
-          } catch (e) {}
-        }
-      });
-      return w;
-    };
-    window.Worker.prototype = OrigWorker.prototype;
-  }
+
 
   function scrubText(rootNode) {
     if (!rootNode) return;
@@ -109,7 +74,7 @@
       }
       try { window.dispatchEvent(new MouseEvent("click", { bubbles: true })); } catch (e) {}
       try { document.getElementById("world")?.click(); } catch (e) {}
-      if (tries >= 5) clearInterval(timer);
+      if (tries >= 25) clearInterval(timer);
     }, 400);
   });
 })();

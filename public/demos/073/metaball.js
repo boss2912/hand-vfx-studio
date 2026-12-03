@@ -270,8 +270,6 @@ async function startCameraAndTracking() {
         const d = ev.data;
         if (d && d.type === 'tips' && Array.isArray(d.tips)) {
           const next = [];
-          const parentHands = [];
-          const va = (d.fw && d.fh) ? (d.fw / d.fh) : (mediaWidth / Math.max(mediaHeight, 1));
           for (let i = 0; i < d.tips.length; i++) {
             const item = d.tips[i];
             const ix = item.idx ? item.idx.x : item.x;
@@ -286,12 +284,8 @@ async function startCameraAndTracking() {
             if (item.th) {
               next.push({ x: 1.0 - item.th.x, y: item.th.y, r: 0.08 });
             }
-            parentHands.push({ id: item.id ?? i, x: mirroredX, y: iy, isPinching: pinching });
           }
           trackedHands = next;
-          try {
-            window.parent.postMessage({ type: 'vfx-hand-tips', hands: parentHands, videoAspect: va, nowMs: d.nowMs || performance.now() }, '*');
-          } catch {}
         }
       };
       worker.postMessage(

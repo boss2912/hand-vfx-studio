@@ -4,7 +4,6 @@ import { VFX_REGISTRY } from './vfx/registry.js';
 
 const railEl = document.getElementById('vfx-rail');
 const stageFrame = document.getElementById('stage-frame');
-const cursorCanvas = document.getElementById('cursor-layer');
 
 function mountDemoById(id) {
   const item = VFX_REGISTRY.find((entry) => entry.id === id) || VFX_REGISTRY[0];
@@ -17,7 +16,6 @@ function mountDemoById(id) {
 const railSelector = new RailSelector({
   railEl,
   stageFrame,
-  cursorCanvas,
   effects: VFX_REGISTRY,
   onSelect: (id) => mountDemoById(id),
 });
