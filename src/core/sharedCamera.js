@@ -25,11 +25,17 @@ function sleep(ms) {
  * demos never hits UVC NotReadableError hardware lock contention.
  */
 export class SharedCamera {
-  constructor(videoEl) {
+  constructor(videoEl, options = {}) {
     this.videoEl = videoEl;
+    this.onBeforeRelease = options.onBeforeRelease || null;
+    this.onActiveStreamChanged = options.onActiveStreamChanged || null;
     this.masterStream = null;
     this.pendingPromise = null;
     this.activeDeviceId = null;
+    this.userSelectedDeviceId = null;
+    this.switchingDeviceId = null;
+    this.devices = [];
+    this.listeners = new Set();
     this.meta = {
       label: null,
       width: 0,
@@ -51,19 +57,80 @@ export class SharedCamera {
     }
   }
 
-  async handleDeviceChange() {
+  subscribe(fn) {
+    this.listeners.add(fn);
+    fn(this.getState());
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  notifyChange() {
+    const state = this.getState();
+    for (const fn of this.listeners) {
+      fn(state);
+    }
+  }
+
+  getState() {
+    return {
+      count: this.devices.length,
+      devices: this.devices.map((d, idx) => ({
+        deviceId: d.deviceId,
+        label: d.label || `Camera ${idx + 1}`,
+        isActive: Boolean(this.activeDeviceId && d.deviceId === this.activeDeviceId),
+      })),
+      activeDeviceId: this.activeDeviceId,
+      switchingDeviceId: this.switchingDeviceId,
+      meta: { ...this.meta },
+    };
+  }
+
+  async refreshDevices() {
     const md = navigator.mediaDevices;
-    if (!md?.enumerateDevices) return;
+    if (!md?.enumerateDevices) return [];
     try {
       const devices = await md.enumerateDevices();
-      const cams = devices.filter((d) => d.kind === 'videoinput');
+      this.devices = devices.filter((d) => d.kind === 'videoinput');
+      this.notifyChange();
+      return this.devices;
+    } catch {
+      return this.devices;
+    }
+  }
+
+  async handleDeviceChange() {
+    const cams = await this.refreshDevices();
+    const tracks = this.masterStream?.getVideoTracks?.() || [];
+    const isLive = tracks.length > 0 && tracks[0].readyState === 'live';
+    const activeStillPresent = Boolean(
+      this.activeDeviceId && cams.some((c) => c.deviceId === this.activeDeviceId)
+    );
+
+    if (isLive && activeStillPresent) {
+      if (this.userSelectedDeviceId && cams.some((c) => c.deviceId === this.userSelectedDeviceId)) {
+        return;
+      }
       const preferred = pickPreferredCamera(cams);
       if (preferred && preferred.deviceId && preferred.deviceId !== this.activeDeviceId) {
+        this.onBeforeRelease?.();
         this.releaseMaster();
-        await this.getStream();
+        await sleep(80);
+        await this.getStream().catch(() => {});
+        this.onActiveStreamChanged?.(this.activeDeviceId);
       }
-    } catch {
-      // ignore transient enumeration errors during USB plug/unplug
+      return;
+    }
+
+    if (!activeStillPresent) {
+      this.userSelectedDeviceId = null;
+      this.onBeforeRelease?.();
+      this.releaseMaster();
+      if (cams.length > 0) {
+        await sleep(80);
+        await this.getStream().catch(() => {});
+        this.onActiveStreamChanged?.(this.activeDeviceId);
+      }
     }
   }
 
@@ -81,7 +148,99 @@ export class SharedCamera {
     }
   }
 
-  async openPreferredStream() {
+  async tryOpenDevice(md, chosen) {
+    const maxAttempts = 5;
+    let lastError = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const constraints =
+          chosen && chosen.deviceId
+            ? {
+                video: {
+                  deviceId: { exact: chosen.deviceId },
+                  width: { ideal: 1280 },
+                  height: { ideal: 720 },
+                },
+                audio: false,
+              }
+            : {
+                video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+                audio: false,
+              };
+
+        let stream;
+        try {
+          stream = await md.getUserMedia(constraints);
+        } catch (err) {
+          if (err && err.name === 'OverconstrainedError' && chosen && chosen.deviceId) {
+            stream = await md.getUserMedia({
+              video: { deviceId: { exact: chosen.deviceId } },
+              audio: false,
+            });
+          } else {
+            throw err;
+          }
+        }
+
+        const track = stream.getVideoTracks()[0];
+        const st = track?.getSettings?.() || {};
+
+        const updatedDevices = await md.enumerateDevices();
+        this.devices = updatedDevices.filter((d) => d.kind === 'videoinput');
+
+        const matchedCam =
+          this.devices.find((d) => d.deviceId && d.deviceId === (st.deviceId || chosen?.deviceId)) ||
+          chosen;
+
+        this.masterStream = stream;
+        this.activeDeviceId = st.deviceId || chosen?.deviceId || null;
+        this.meta = {
+          label: matchedCam?.label || track?.label || 'default',
+          width: st.width || 0,
+          height: st.height || 0,
+          fps: st.frameRate ? Math.round(st.frameRate) : 0,
+          error: null,
+        };
+
+        if (track) {
+          track.addEventListener('ended', () => {
+            if (this.masterStream === stream) {
+              this.releaseMaster();
+              this.notifyChange();
+            }
+          });
+        }
+
+        if (this.videoEl) {
+          this.videoEl.srcObject = stream;
+          await this.videoEl.play().catch(() => {});
+          if (this.videoEl.videoWidth > 0) {
+            this.meta.width = this.videoEl.videoWidth;
+            this.meta.height = this.videoEl.videoHeight;
+          }
+        }
+
+        this.notifyChange();
+        return stream;
+      } catch (err) {
+        lastError = err;
+        if (
+          err &&
+          (err.name === 'NotReadableError' || err.name === 'TrackStartError') &&
+          attempt < maxAttempts - 1
+        ) {
+          await sleep(450);
+          continue;
+        }
+        break;
+      }
+    }
+
+    throw lastError || new Error('CameraError');
+  }
+
+  async openStreamForTarget(targetDeviceId = null) {
     const md = navigator.mediaDevices;
     if (!md?.getUserMedia || !md?.enumerateDevices) {
       throw new Error('MediaDevices unavailable');
@@ -102,71 +261,63 @@ export class SharedCamera {
       }
     }
 
-    const preferred = pickPreferredCamera(cams);
-    const maxAttempts = 5;
-    let lastError = null;
+    this.devices = cams;
 
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      try {
-        const constraints =
-          preferred && preferred.deviceId
-            ? {
-                video: {
-                  deviceId: { exact: preferred.deviceId },
-                  width: { ideal: 1280 },
-                  height: { ideal: 720 },
-                },
-                audio: false,
-              }
-            : {
-                video: { width: { ideal: 1280 }, height: { ideal: 720 } },
-                audio: false,
-              };
-
-        const stream = await md.getUserMedia(constraints);
-        const track = stream.getVideoTracks()[0];
-        const st = track?.getSettings?.() || {};
-
-        this.masterStream = stream;
-        this.activeDeviceId = st.deviceId || preferred?.deviceId || null;
-        this.meta = {
-          label: preferred?.label || track?.label || 'default',
-          width: st.width || 0,
-          height: st.height || 0,
-          fps: st.frameRate ? Math.round(st.frameRate) : 0,
-          error: null,
-        };
-
-        if (track) {
-          track.addEventListener('ended', () => {
-            if (this.masterStream === stream) {
-              this.releaseMaster();
-            }
-          });
-        }
-
-        if (this.videoEl) {
-          this.videoEl.srcObject = stream;
-          await this.videoEl.play().catch(() => {});
-          if (this.videoEl.videoWidth > 0) {
-            this.meta.width = this.videoEl.videoWidth;
-            this.meta.height = this.videoEl.videoHeight;
-          }
-        }
-
-        return stream;
-      } catch (err) {
-        lastError = err;
-        if (err && (err.name === 'NotReadableError' || err.name === 'TrackStartError') && attempt < maxAttempts - 1) {
-          await sleep(450);
-          continue;
-        }
-        break;
-      }
+    let chosen = null;
+    if (targetDeviceId) {
+      chosen = cams.find((c) => c.deviceId === targetDeviceId) || null;
+    } else if (this.userSelectedDeviceId) {
+      chosen = cams.find((c) => c.deviceId === this.userSelectedDeviceId) || null;
+    }
+    if (!chosen) {
+      chosen = pickPreferredCamera(cams);
     }
 
-    this.meta.error = lastError ? `${lastError.name}: ${preferred?.label || 'camera'}` : 'CameraError';
-    throw lastError;
+    try {
+      return await this.tryOpenDevice(md, chosen);
+    } catch (primaryErr) {
+      if (!targetDeviceId && !this.userSelectedDeviceId && cams.length > 1) {
+        for (let i = 0; i < cams.length; i++) {
+          const alt = cams[i];
+          if (chosen && alt.deviceId === chosen.deviceId) continue;
+          try {
+            return await this.tryOpenDevice(md, alt);
+          } catch {
+            // keep trying next camera
+          }
+        }
+      }
+      this.meta.error = primaryErr
+        ? `${primaryErr.name}: ${chosen?.label || 'camera'}`
+        : 'CameraError';
+      this.notifyChange();
+      throw primaryErr;
+    }
+  }
+
+  async selectCamera(deviceId) {
+    if (!deviceId || this.switchingDeviceId) return;
+    const tracks = this.masterStream?.getVideoTracks?.() || [];
+    const isLive = tracks.length > 0 && tracks[0].readyState === 'live';
+    if (deviceId === this.activeDeviceId && isLive) return;
+
+    this.switchingDeviceId = deviceId;
+    this.userSelectedDeviceId = deviceId;
+    this.meta.error = null;
+    this.notifyChange();
+
+    try {
+      this.onBeforeRelease?.();
+      this.releaseMaster();
+      await sleep(80);
+      this.pendingPromise = this.openStreamForTarget(deviceId);
+      await this.pendingPromise;
+      this.onActiveStreamChanged?.(this.activeDeviceId);
+    } finally {
+      this.pendingPromise = null;
+      this.switchingDeviceId = null;
+      this.notifyChange();
+    }
   }
 
   async getStream() {
@@ -179,7 +330,7 @@ export class SharedCamera {
     }
 
     if (!this.pendingPromise) {
-      this.pendingPromise = this.openPreferredStream().finally(() => {
+      this.pendingPromise = this.openStreamForTarget().finally(() => {
         this.pendingPromise = null;
       });
     }

@@ -7,10 +7,25 @@
   </head>
   <body>
     <div id="app">
-      <div id="main-stage">
+      <button id="toggle-left-btn" class="drawer-toggle" type="button" aria-label="Toggle camera devices" aria-expanded="false">&gt;</button>
+      <aside id="left-drawer" class="side-drawer is-collapsed" aria-hidden="true">
+        <div class="drawer-inner drawer-inner--left">
+          <div class="drawer-header">
+            <span class="drawer-title">Cameras</span>
+            <span id="camera-count" class="camera-count-badge">0</span>
+          </div>
+          <div id="camera-list" class="camera-list"></div>
+        </div>
+      </aside>
+      <main id="main-stage">
         <iframe id="stage-frame" allow="camera; microphone"></iframe>
-      </div>
-      <div id="vfx-rail"></div>
+      </main>
+      <aside id="right-drawer" class="side-drawer is-collapsed" aria-hidden="true">
+        <div class="drawer-inner drawer-inner--right">
+          <div id="vfx-rail"></div>
+        </div>
+      </aside>
+      <button id="toggle-right-btn" class="drawer-toggle" type="button" aria-label="Toggle VFX previews" aria-expanded="false">&lt;</button>
     </div>
     <video id="shared-webcam" playsinline autoplay muted></video>
     <script type="module" src="/src/main.js"></script>
