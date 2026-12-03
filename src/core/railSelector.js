@@ -148,6 +148,8 @@ export class RailSelector {
     ctx.drawImage(this.bufCanvas, 0, 0, w, h);
 
     if (id === '069') {
+      ctx.fillStyle = '#161616';
+      ctx.fillRect(0, 0, w, h);
       for (let i = 0; i < 6; i++) {
         const a = timeSec * 2.4 - i * 0.35;
         const px = w * 0.5 + Math.cos(a) * w * 0.25;
