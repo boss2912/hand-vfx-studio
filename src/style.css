@@ -31,7 +31,7 @@ body {
   align-items: stretch;
   width: 100vw;
   height: 100vh;
-  padding: 16px 8px;
+  padding: 14px 8px 28px;
   background-color: #ffffff;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
@@ -159,7 +159,7 @@ body {
   top: 50%;
   left: 50%;
   width: calc(100vw - 94px);
-  height: calc(100vh - 38px);
+  height: calc(100vh - 48px);
   transform: translate3d(-50%, -50%, 0);
   backface-visibility: hidden;
   border: 0;
@@ -328,6 +328,41 @@ body {
   color: #b00020;
   padding: 4px;
   word-break: break-word;
+}
+
+#credit-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 16px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #444444;
+  background: transparent;
+  z-index: 10;
+}
+
+#credit-bar a {
+  color: #000000;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.35);
+  transition: border-color 0.14s ease, opacity 0.14s ease;
+}
+
+#credit-bar a:hover {
+  border-bottom-color: #000000;
+  opacity: 0.75;
 }
 
 #shared-webcam {
