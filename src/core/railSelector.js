@@ -7,9 +7,9 @@ const BUF_H = 80;
  * and switches the active demo on mouse click.
  */
 export class RailSelector {
-  constructor({ railEl, stageFrame, effects, onSelect }) {
+  constructor({ railEl, sharedCamera, effects, onSelect }) {
     this.railEl = railEl;
-    this.stageFrame = stageFrame;
+    this.sharedCamera = sharedCamera;
     this.effects = effects;
     this.onSelect = onSelect;
 
@@ -73,18 +73,9 @@ export class RailSelector {
   }
 
   findLiveVideoElement() {
-    try {
-      const doc = this.stageFrame?.contentDocument;
-      if (!doc) return null;
-      const videos = doc.querySelectorAll('video');
-      for (let i = 0; i < videos.length; i++) {
-        const v = videos[i];
-        if (v.srcObject && v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) {
-          return v;
-        }
-      }
-    } catch {
-      return null;
+    const v = this.sharedCamera?.videoEl;
+    if (v && v.srcObject && v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) {
+      return v;
     }
     return null;
   }

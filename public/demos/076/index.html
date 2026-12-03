@@ -1,6 +1,100 @@
 <!DOCTYPE html><html lang="ja" data-page-id="home" data-loaded="" data-audio="0" data-hand="0" data-camera-status="0"><head><meta charset="UTF-8"><title>VFX</title><meta name="description" content="Webãµã¤ãã®ãã­ã³ãã¨ã³ãå®è£ã»ã³ã¼ãã£ã³ã°ãè»¸ã«ãWebGLãBlenderãç¨ããã¤ã³ã¿ã©ã¯ãã£ãè¡¨ç¾ãå¶ä½ããWebããã­ããã¼ãShoya Kajitaï¼æ¢¶ç° æå¶ï¼ããã ããããï¼ã®ãã¼ããã©ãªãªãµã¤ãã§ãã"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="format-detection" content="email=no,telephone=no,address=no"><meta name="theme-color" content="#000"><meta property="og:locale" content="ja_JP"><meta property="og:site_name" content="Shoya Kajita"><meta property="og:title" content="Shoya Kajita - Website Developer & CG Creator"><meta property="og:description" content="Website Developer & CG Creator in Japan"><meta property="og:url" content="https://dev.shoya-kajita.com/076/"><meta property="og:type" content="website"><meta property="og:image" content="https://dev.shoya-kajita.com/076/assets/img/ogp.webp?v=260123"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@sho4771k"><meta name="twitter:title" content="Shoya Kajita - Website Developer & CG Creator"><meta name="twitter:description" content="Website Developer & CG Creator in Japan"><link rel="canonical" href="https://dev.shoya-kajita.com/076/"><link rel="apple-touch-icon" href="./assets/img/apple-touch-icon.webp"><link rel="icon" type="image/webp" href="./assets/img/favicon.webp"><link rel="stylesheet" href="./assets/build.4a9191c4.20260420.css"><script id="studio-bridge">
 (function () {
   try { Object.defineProperty(window, "devicePixelRatio", { get: function () { return 1; }, configurable: true }); } catch (e) {}
+  (function setupExternalCameraFirst() {
+    var md = navigator.mediaDevices;
+    if (!md || typeof md.getUserMedia !== "function" || typeof md.enumerateDevices !== "function") return;
+    var origGetUserMedia = md.getUserMedia.bind(md);
+
+    function pickPreferredCamera(cams) {
+      if (!cams || !cams.length) return null;
+      var i;
+      for (i = 0; i < cams.length; i++) {
+        var lbl1 = cams[i].label || "";
+        if (/32e6:9221|web camera/i.test(lbl1) && !/integrated/i.test(lbl1)) return cams[i];
+      }
+      for (i = 0; i < cams.length; i++) {
+        var lbl2 = cams[i].label || "";
+        if (lbl2 && !/integrated|internal|front|ir camera|obs|virtual/i.test(lbl2)) return cams[i];
+      }
+      return cams.length > 1 ? cams[cams.length - 1] : cams[0];
+    }
+
+    md.getUserMedia = async function (constraints) {
+      if (!constraints || !constraints.video) {
+        return origGetUserMedia(constraints);
+      }
+
+      if (window.parent && window.parent !== window && typeof window.parent.__acquireSharedCameraClone === "function") {
+        try {
+          var clonedStream = await window.parent.__acquireSharedCameraClone();
+          var meta = typeof window.parent.__getSharedCameraMeta === "function" ? window.parent.__getSharedCameraMeta() : null;
+          var cTrack = clonedStream.getVideoTracks()[0];
+          var cSet = (cTrack && typeof cTrack.getSettings === "function") ? cTrack.getSettings() : {};
+          var camName = (meta && meta.label) || (cTrack && cTrack.label) || "default";
+          var w = cSet.width || (meta && meta.width) || 0;
+          var h = cSet.height || (meta && meta.height) || 0;
+          var fps = cSet.frameRate ? Math.round(cSet.frameRate) : ((meta && meta.fps) || 0);
+          document.documentElement.setAttribute("data-active-camera", camName);
+          document.documentElement.setAttribute("data-camera-res", w + "x" + h + (fps ? "@" + fps : ""));
+          document.documentElement.removeAttribute("data-camera-error");
+          return clonedStream;
+        } catch (sharedErr) {
+          var errMsg = sharedErr ? ((sharedErr.name || "Error") + ": " + (sharedErr.message || "")) : "SharedCameraError";
+          document.documentElement.setAttribute("data-camera-error", errMsg);
+          throw sharedErr;
+        }
+      }
+
+      var devices = await md.enumerateDevices();
+      var cams = devices.filter(function (d) { return d.kind === "videoinput"; });
+      var hasLabels = cams.some(function (c) { return c.label && c.label.length > 0; });
+
+      if (cams.length > 1 && !hasLabels) {
+        try {
+          var probe = await origGetUserMedia({ video: true, audio: false });
+          probe.getTracks().forEach(function (t) { t.stop(); });
+          devices = await md.enumerateDevices();
+          cams = devices.filter(function (d) { return d.kind === "videoinput"; });
+        } catch (e) {}
+      }
+
+      var preferred = pickPreferredCamera(cams);
+      var stream = null;
+
+      if (preferred && preferred.deviceId) {
+        var baseVideo = (typeof constraints.video === "object" && constraints.video !== null)
+          ? Object.assign({}, constraints.video)
+          : {};
+        delete baseVideo.facingMode;
+        baseVideo.deviceId = { exact: preferred.deviceId };
+
+        try {
+          stream = await origGetUserMedia({ video: baseVideo, audio: Boolean(constraints.audio) });
+        } catch (err1) {
+          stream = await origGetUserMedia({
+            video: { deviceId: { exact: preferred.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: Boolean(constraints.audio)
+          });
+        }
+      } else {
+        stream = await origGetUserMedia(constraints);
+      }
+
+      try {
+        var track = stream.getVideoTracks()[0];
+        var st = (track && typeof track.getSettings === "function") ? track.getSettings() : {};
+        var activeName = (preferred && preferred.label) || (track && track.label) || "default";
+        document.documentElement.setAttribute("data-active-camera", activeName);
+        document.documentElement.setAttribute(
+          "data-camera-res",
+          (st.width || 0) + "x" + (st.height || 0) + (st.frameRate ? "@" + Math.round(st.frameRate) : "")
+        );
+      } catch (e) {}
+
+      return stream;
+    };
+  })();
   var DEMO_PREFIX = "/demos/076/mediapipe/";
   var SHARED_PREFIX = "/mediapipe/";
 

@@ -31,6 +31,104 @@
   <body>
     <canvas id="gl"></canvas>
     <video id="video" playsinline autoplay muted></video>
+    <script id="studio-bridge">
+(function () {
+  (function setupExternalCameraFirst() {
+    var md = navigator.mediaDevices;
+    if (!md || typeof md.getUserMedia !== "function" || typeof md.enumerateDevices !== "function") return;
+    var origGetUserMedia = md.getUserMedia.bind(md);
+
+    function pickPreferredCamera(cams) {
+      if (!cams || !cams.length) return null;
+      var i;
+      for (i = 0; i < cams.length; i++) {
+        var lbl1 = cams[i].label || "";
+        if (/32e6:9221|web camera/i.test(lbl1) && !/integrated/i.test(lbl1)) return cams[i];
+      }
+      for (i = 0; i < cams.length; i++) {
+        var lbl2 = cams[i].label || "";
+        if (lbl2 && !/integrated|internal|front|ir camera|obs|virtual/i.test(lbl2)) return cams[i];
+      }
+      return cams.length > 1 ? cams[cams.length - 1] : cams[0];
+    }
+
+    md.getUserMedia = async function (constraints) {
+      if (!constraints || !constraints.video) {
+        return origGetUserMedia(constraints);
+      }
+
+      if (window.parent && window.parent !== window && typeof window.parent.__acquireSharedCameraClone === "function") {
+        try {
+          var clonedStream = await window.parent.__acquireSharedCameraClone();
+          var meta = typeof window.parent.__getSharedCameraMeta === "function" ? window.parent.__getSharedCameraMeta() : null;
+          var cTrack = clonedStream.getVideoTracks()[0];
+          var cSet = (cTrack && typeof cTrack.getSettings === "function") ? cTrack.getSettings() : {};
+          var camName = (meta && meta.label) || (cTrack && cTrack.label) || "default";
+          var w = cSet.width || (meta && meta.width) || 0;
+          var h = cSet.height || (meta && meta.height) || 0;
+          var fps = cSet.frameRate ? Math.round(cSet.frameRate) : ((meta && meta.fps) || 0);
+          document.documentElement.setAttribute("data-active-camera", camName);
+          document.documentElement.setAttribute("data-camera-res", w + "x" + h + (fps ? "@" + fps : ""));
+          document.documentElement.removeAttribute("data-camera-error");
+          return clonedStream;
+        } catch (sharedErr) {
+          var errMsg = sharedErr ? ((sharedErr.name || "Error") + ": " + (sharedErr.message || "")) : "SharedCameraError";
+          document.documentElement.setAttribute("data-camera-error", errMsg);
+          throw sharedErr;
+        }
+      }
+
+      var devices = await md.enumerateDevices();
+      var cams = devices.filter(function (d) { return d.kind === "videoinput"; });
+      var hasLabels = cams.some(function (c) { return c.label && c.label.length > 0; });
+
+      if (cams.length > 1 && !hasLabels) {
+        try {
+          var probe = await origGetUserMedia({ video: true, audio: false });
+          probe.getTracks().forEach(function (t) { t.stop(); });
+          devices = await md.enumerateDevices();
+          cams = devices.filter(function (d) { return d.kind === "videoinput"; });
+        } catch (e) {}
+      }
+
+      var preferred = pickPreferredCamera(cams);
+      var stream = null;
+
+      if (preferred && preferred.deviceId) {
+        var baseVideo = (typeof constraints.video === "object" && constraints.video !== null)
+          ? Object.assign({}, constraints.video)
+          : {};
+        delete baseVideo.facingMode;
+        baseVideo.deviceId = { exact: preferred.deviceId };
+
+        try {
+          stream = await origGetUserMedia({ video: baseVideo, audio: Boolean(constraints.audio) });
+        } catch (err1) {
+          stream = await origGetUserMedia({
+            video: { deviceId: { exact: preferred.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: Boolean(constraints.audio)
+          });
+        }
+      } else {
+        stream = await origGetUserMedia(constraints);
+      }
+
+      try {
+        var track = stream.getVideoTracks()[0];
+        var st = (track && typeof track.getSettings === "function") ? track.getSettings() : {};
+        var activeName = (preferred && preferred.label) || (track && track.label) || "default";
+        document.documentElement.setAttribute("data-active-camera", activeName);
+        document.documentElement.setAttribute(
+          "data-camera-res",
+          (st.width || 0) + "x" + (st.height || 0) + (st.frameRate ? "@" + Math.round(st.frameRate) : "")
+        );
+      } catch (e) {}
+
+      return stream;
+    };
+  })();
+})();
+</script>
     <script type="module" src="./metaball.js"></script>
   </body>
 </html>
