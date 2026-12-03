@@ -16,6 +16,7 @@ function mountDemoById(id) {
 
 const railSelector = new RailSelector({
   railEl,
+  stageFrame,
   cursorCanvas,
   effects: VFX_REGISTRY,
   onSelect: (id) => mountDemoById(id),

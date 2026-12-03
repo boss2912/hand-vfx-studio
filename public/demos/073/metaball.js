@@ -1,11 +1,11 @@
-// Interactive Metaball — WebGL2 liquid metaball refraction + MediaPipe hand deformation
+// Interactive Metaball — WebGL2 liquid metaball refraction + MediaPipe GPU hand deformation
 
 const canvas = document.getElementById('gl');
 const video = document.getElementById('video');
 const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
 
 const LOBE_COUNT = 6;
-const HAND_COUNT = 4; // up to 2 hands x (index + thumb/palm)
+const HAND_COUNT = 4;
 
 const VERT_SRC = `#version 300 es
 in vec2 aPos;
@@ -26,8 +26,8 @@ uniform sampler2D uVideo;
 uniform vec2 uResolution;
 uniform vec2 uVideoSize;
 uniform float uTime;
-uniform vec4 uLobes[LOBE_COUNT];   // xy = pos (aspect-corrected center=0), z = radius, w = unused
-uniform vec4 uHands[HAND_COUNT];   // xy = pos (aspect-corrected), z = pushRadius, w = active (0/1)
+uniform vec4 uLobes[LOBE_COUNT];
+uniform vec4 uHands[HAND_COUNT];
 
 in vec2 vUv;
 out vec4 fragColor;
@@ -64,7 +64,6 @@ float mapMetaball(vec2 p) {
     d = (i == 0) ? sphere : smin(d, sphere, 0.14);
   }
 
-  // Smooth indentation carved by hands/fingertips
   for (int j = 0; j < HAND_COUNT; j++) {
     vec4 h = uHands[j];
     if (h.w > 0.5) {
@@ -94,7 +93,6 @@ void main() {
   float inside = 1.0 - smoothstep(-0.008, 0.005, d);
 
   if (inside <= 0.001) {
-    // Subtle outer white aura right outside the liquid rim
     float outerGlow = exp(-max(d, 0.0) * 58.0) * 0.25;
     fragColor = vec4(bg + vec3(outerGlow), 1.0);
     return;
@@ -105,7 +103,6 @@ void main() {
   float nz = sqrt(max(0.0, 1.0 - dot(n2, n2) * 0.72));
   vec3 normal = normalize(vec3(n2 * (1.0 - depth * 0.35), nz));
 
-  // Chromatic lens refraction matching thick clear liquid
   vec2 refractBase = n2 * (0.085 + 0.045 * (1.0 - depth));
   vec2 uvR = getCoverUv(vUv - refractBase * 1.15, uResolution, uVideoSize);
   vec2 uvG = getCoverUv(vUv - refractBase * 1.00, uResolution, uVideoSize);
@@ -117,7 +114,6 @@ void main() {
     texture(uVideo, uvB).b
   );
 
-  // Specular highlights + bright white liquid Fresnel rim
   vec3 lightDir1 = normalize(vec3(-0.55, 0.72, 0.85));
   vec3 lightDir2 = normalize(vec3(0.6, -0.45, 0.65));
   float spec1 = pow(max(dot(normal, lightDir1), 0.0), 36.0);
@@ -174,7 +170,6 @@ gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-// Animated procedural camera fallback when webcam is unavailable
 const fallbackCanvas = document.createElement('canvas');
 fallbackCanvas.width = 960;
 fallbackCanvas.height = 540;
@@ -221,7 +216,6 @@ function drawFallback(timeSec) {
   fallbackCtx.fill();
 }
 
-// Spring-damper metaball lobe state
 const lobes = Array.from({ length: LOBE_COUNT }, (_, i) => {
   const angle = (i / LOBE_COUNT) * Math.PI * 2;
   const dist = i === 0 ? 0.0 : 0.13;
@@ -237,7 +231,6 @@ const lobes = Array.from({ length: LOBE_COUNT }, (_, i) => {
   };
 });
 
-// Tracked hands + mouse fallback
 let trackedHands = [];
 const mousePointer = { active: false, x: 0.5, y: 0.5, down: false, lastMs: 0 };
 
@@ -260,12 +253,14 @@ async function startCameraAndTracking() {
   if (!navigator.mediaDevices?.getUserMedia) return;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
+      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60, max: 60 } },
       audio: false,
     });
     video.srcObject = stream;
     await video.play().catch(() => {});
     isLiveCamera = true;
+    mediaWidth = video.videoWidth || 1280;
+    mediaHeight = video.videoHeight || 720;
 
     const [track] = stream.getVideoTracks();
     if ('MediaStreamTrackProcessor' in window && track) {
@@ -276,6 +271,7 @@ async function startCameraAndTracking() {
         if (d && d.type === 'tips' && Array.isArray(d.tips)) {
           const next = [];
           const parentHands = [];
+          const va = (d.fw && d.fh) ? (d.fw / d.fh) : (mediaWidth / Math.max(mediaHeight, 1));
           for (let i = 0; i < d.tips.length; i++) {
             const item = d.tips[i];
             const ix = item.idx ? item.idx.x : item.x;
@@ -294,7 +290,7 @@ async function startCameraAndTracking() {
           }
           trackedHands = next;
           try {
-            window.parent.postMessage({ type: 'vfx-hand-tips', hands: parentHands, nowMs: d.nowMs || performance.now() }, '*');
+            window.parent.postMessage({ type: 'vfx-hand-tips', hands: parentHands, videoAspect: va, nowMs: d.nowMs || performance.now() }, '*');
           } catch {}
         }
       };
@@ -303,7 +299,7 @@ async function startCameraAndTracking() {
           type: 'init',
           baseURL: window.location.origin + '/demos/073/',
           readable: processor.readable,
-          options: { numHands: 2, targetFPS: 30 },
+          options: { numHands: 2, targetFPS: 60 },
         },
         [processor.readable]
       );
@@ -316,9 +312,8 @@ async function startCameraAndTracking() {
 startCameraAndTracking();
 
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
-  canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+  canvas.width = Math.max(1, window.innerWidth);
+  canvas.height = Math.max(1, window.innerHeight);
   gl.viewport(0, 0, canvas.width, canvas.height);
 }
 window.addEventListener('resize', resize);
@@ -334,28 +329,40 @@ function render(nowMs) {
   lastMs = nowMs;
   const t = nowMs / 1000.0;
 
-  const aspect = canvas.width / Math.max(canvas.height, 1);
+  if (isLiveCamera && video.readyState >= 2) {
+    mediaWidth = video.videoWidth || 1280;
+    mediaHeight = video.videoHeight || 720;
+  } else {
+    mediaWidth = fallbackCanvas.width;
+    mediaHeight = fallbackCanvas.height;
+  }
 
-  // Build active hand force list in aspect-corrected centered space
+  const aspect = canvas.width / Math.max(canvas.height, 1);
+  const va = mediaWidth / Math.max(mediaHeight, 1);
+  const lx = Math.min(aspect / va, 1.0);
+  const ly = Math.min((1.0 / aspect) / (1.0 / va), 1.0);
+
+  // Build active hand force list in Cover-Crop corrected centered space
   const activeForces = [];
   if (trackedHands.length > 0) {
     for (let i = 0; i < Math.min(trackedHands.length, HAND_COUNT); i++) {
       const h = trackedHands[i];
+      const stageX = (h.x - 0.5) / lx;
+      const stageY = (0.5 - h.y) / ly;
       activeForces.push({
-        x: (h.x - 0.5) * aspect,
-        y: (0.5 - h.y),
+        x: stageX * aspect,
+        y: stageY,
         r: h.r,
       });
     }
   } else if (mousePointer.active && nowMs - mousePointer.lastMs < 5000) {
     activeForces.push({
       x: (mousePointer.x - 0.5) * aspect,
-      y: (0.5 - mousePointer.y),
+      y: 0.5 - mousePointer.y,
       r: mousePointer.down ? 0.14 : 0.1,
     });
   }
 
-  // Update spring-damper metaball lobes
   for (let i = 0; i < LOBE_COUNT; i++) {
     const l = lobes[i];
     const targetX = l.bx + Math.cos(t * 0.9 + l.phase) * 0.055;
@@ -402,12 +409,8 @@ function render(nowMs) {
   gl.bindTexture(gl.TEXTURE_2D, videoTex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
   if (isLiveCamera && video.readyState >= 2) {
-    mediaWidth = video.videoWidth || 1280;
-    mediaHeight = video.videoHeight || 720;
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
   } else {
-    mediaWidth = fallbackCanvas.width;
-    mediaHeight = fallbackCanvas.height;
     drawFallback(t);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fallbackCanvas);
   }

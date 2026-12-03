@@ -1,5 +1,6 @@
 <!DOCTYPE html><html lang="ja" data-page-id="home" data-loaded="" data-audio="0" data-hand="0" data-camera-status="0"><head><meta charset="UTF-8"><title>VFX</title><meta name="description" content="Webãµã¤ãã®ãã­ã³ãã¨ã³ãå®è£ã»ã³ã¼ãã£ã³ã°ãè»¸ã«ãWebGLãBlenderãç¨ããã¤ã³ã¿ã©ã¯ãã£ãè¡¨ç¾ãå¶ä½ããWebããã­ããã¼ãShoya Kajitaï¼æ¢¶ç° æå¶ï¼ããã ããããï¼ã®ãã¼ããã©ãªãªãµã¤ãã§ãã"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="format-detection" content="email=no,telephone=no,address=no"><meta name="theme-color" content="#000"><meta property="og:locale" content="ja_JP"><meta property="og:site_name" content="Shoya Kajita"><meta property="og:title" content="Shoya Kajita - Website Developer & CG Creator"><meta property="og:description" content="Website Developer & CG Creator in Japan"><meta property="og:url" content="https://dev.shoya-kajita.com/080/"><meta property="og:type" content="website"><meta property="og:image" content="https://dev.shoya-kajita.com/080/assets/img/ogp.webp?v=260123"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@sho4771k"><meta name="twitter:title" content="Shoya Kajita - Website Developer & CG Creator"><meta name="twitter:description" content="Website Developer & CG Creator in Japan"><link rel="canonical" href="https://dev.shoya-kajita.com/080/"><link rel="apple-touch-icon" href="./assets/img/apple-touch-icon.webp"><link rel="icon" type="image/webp" href="./assets/img/favicon.webp"><link rel="stylesheet" href="./assets/build.27622e9a.20260423.css"><script id="studio-bridge">
 (function () {
+  try { Object.defineProperty(window, "devicePixelRatio", { get: function () { return 1; }, configurable: true }); } catch (e) {}
   var DEMO_PREFIX = "/demos/080/mediapipe/";
   var SHARED_PREFIX = "/mediapipe/";
 
@@ -67,7 +68,7 @@
             });
           }
           try {
-            window.parent.postMessage({ type: "vfx-hand-tips", hands: hands, nowMs: d.nowMs || performance.now() }, "*");
+            var va = (d.fw && d.fh) ? (d.fw / d.fh) : 1.7778; window.parent.postMessage({ type: "vfx-hand-tips", hands: hands, videoAspect: va, nowMs: d.nowMs || performance.now() }, "*");
           } catch (e) {}
         }
       });
@@ -90,10 +91,7 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     scrubText(document.body);
-    var obs = new MutationObserver(function () {
-      scrubText(document.body);
-    });
-    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    setTimeout(function () { scrubText(document.body); }, 1500);
   });
 
   window.addEventListener("load", function () {
@@ -136,6 +134,8 @@ html, body {
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
+  font-size: 0 !important;
+  color: transparent !important;
 }
 </style>
 </head><body><div id="world"></div><a href="https://artwork.shoya-kajita.com/" class="cLogo" target="_blank" rel="noopener noreferrer" data-astro-cid-tvrurpns><img src="./assets/img/logo.svg" alt="" width="32" height="32" data-astro-cid-tvrurpns> </a><button type="button" class="cToggleUi cToggleUi-hand jsOperateToggleBtn jsAudioHover" aria-label="æä½ã¢ã¼ãã®åãæ¿ã" data-astro-cid-2yzjb3h4><span class="cToggleUi__on" data-astro-cid-2yzjb3h4><span class="cToggleUi__icon" data-astro-cid-2yzjb3h4><img src="./assets/img/icon_handOn-white.svg" alt="" width="640" height="640" data-astro-cid-2yzjb3h4> </span><span class="cToggleUi__txt" data-astro-cid-2yzjb3h4>Hand : ON</span> </span><span class="cToggleUi__off" data-astro-cid-2yzjb3h4><span class="cToggleUi__icon" data-astro-cid-2yzjb3h4><img src="./assets/img/icon_handOff-white.svg" alt="" width="640" height="640" data-astro-cid-2yzjb3h4> </span><span class="cToggleUi__txt" data-astro-cid-2yzjb3h4>Hand : OFF</span></span></button><ul class="cSnsLinks" data-astro-cid-6o7uh6c4><li data-astro-cid-6o7uh6c4><a href="https://x.com/sho4771k" class="cSnsLink" target="_blank" rel="noopener noreferrer" data-astro-cid-6o7uh6c4><img src="./assets/img/icon_x-white.svg" alt="" width="640" height="640" data-astro-cid-6o7uh6c4></a></li><li data-astro-cid-6o7uh6c4><a href="https://www.youtube.com/@sho4771k" class="cSnsLink" target="_blank" rel="noopener noreferrer" data-astro-cid-6o7uh6c4><img src="./assets/img/icon_youtube-white.svg" alt="" width="640" height="640" data-astro-cid-6o7uh6c4></a></li><li data-astro-cid-6o7uh6c4><a href="https://github.com/sho1374k" class="cSnsLink" target="_blank" rel="noopener noreferrer" data-astro-cid-6o7uh6c4><img src="./assets/img/icon_github-white.svg" alt="" width="640" height="640" data-astro-cid-6o7uh6c4></a></li></ul><a href="https://shoya-kajita.com/" class="cCopyright" translate="no" target="_blank" rel="noopener noreferrer" data-astro-cid-55hnotdj>Â© SHOYA KAJITA</a><div class="lInfo" data-astro-cid-vxl4wgev><div class="lInfo__ttl" data-astro-cid-vxl4wgev>// Wave effects</div><div class="lInfo__ja" data-astro-cid-vxl4wgev><p data-astro-cid-vxl4wgev>å·¦ä¸ã®ãã¿ã³ããã¢ã¼ããåãæ¿ãã¦ãä½é¨ãéå§ãã¦ãã ããã<br data-astro-cid-vxl4wgev>ã«ã¡ã©ã®æ åã¯ä¿å­ããã¾ããã<br data-astro-cid-vxl4wgev></p><ul data-astro-cid-vxl4wgev><li data-astro-cid-vxl4wgev>æ³¢ç´ãè¿½å ï¼ããããã®æã®äººå·®ãæãã«ã¡ã©ã«è¿ã¥ãã¦ããé¢ãã¾ãã<br data-astro-cid-vxl4wgev>å®éã®æ°´é¢ã«è§¦ãããããªæè¦ã§æä½ã§ãã¾ãã</li></ul></div><div class="lInfo__en" data-astro-cid-vxl4wgev><p data-astro-cid-vxl4wgev>Switch modes using the button at the bottom left to begin the experience.<br data-astro-cid-vxl4wgev>The camera video will not be saved.<br data-astro-cid-vxl4wgev></p><ul data-astro-cid-vxl4wgev><li data-astro-cid-vxl4wgev>Add ripples: Bring the index finger of either hand close to the camera, then move it away.<br data-astro-cid-vxl4wgev>You can interact as if touching the surface of real water.</li></ul></div></div><div class="lLoadCamera" id="jsLoadCamera"><div class="lLoadCamera__txt"><p class="ja">ã«ã¡ã©ãèµ·åã<span class="period">ã</span>ãã³ãã¢ã¼ããæºåãã¦ãã¾ã<span class="comma">ã</span></p><p class="en">Starting the camera and preparing hand mode.</p></div></div><div class="lPermissionCamera" id="jsPermissionCamera"><div class="lPermissionCamera__txt"><p class="ja">ãã³ãã¢ã¼ããæå¹ã«ããã«ã¯<span class="period">ã</span>ã«ã¡ã©ã®ä½¿ç¨ãè¨±å¯ãã¦ãã ãã<span class="comma">ã</span></p><p class="en">Hand mode uses your camera. Please allow camera access.</p></div></div><div class="assets" aria-hidden="true"><div id="vh"></div><div id="svh"></div><div id="vw"></div><div id="svw"></div><video aria-hidden="true" id="mediapipe" playsinline autoplay muted loop tabindex="-1" src="./assets/video/dummy.mp4?v=260123" preload="auto" width="960" height="540"></video></div></body></html>
