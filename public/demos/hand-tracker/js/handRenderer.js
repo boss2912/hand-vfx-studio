@@ -178,26 +178,34 @@ function drawSkeleton(ctx, rect, hand, mirror, { glow = false, showLabels = true
     }
   }
 
-  // Compact confidence + handedness tag near wrist
+  // Compact anatomical confidence + gesture badge near wrist
   if (showLabels) {
     ctx.shadowBlur = 0;
-    const tag = `${hand.handedness ? hand.handedness[0] : 'H'} · ${Math.round((hand.score || 0) * 100)}%`;
+    const realPct = Math.round((hand.realScore ?? hand.score ?? 0) * 100);
+    const side = hand.handedness ? hand.handedness[0] : 'H';
+    const gestureTxt = hand.gesture ? ` · ${hand.gesture}` : '';
+    const tag = `${side} · REAL ${realPct}%${gestureTxt}`;
     ctx.font = '700 11px system-ui, -apple-system, sans-serif';
-    const tw = ctx.measureText(tag).width + 12;
+    const tw = ctx.measureText(tag).width + 22;
     const lx = Math.max(rect.x + 6, Math.min(pts[0].x - tw * 0.5, rect.x + rect.w - tw - 6));
     const ly = Math.min(pts[0].y + 14, rect.y + rect.h - 24);
 
-    ctx.fillStyle = hand.isHolding ? 'rgba(246, 196, 83, 0.22)' : 'rgba(14, 17, 22, 0.82)';
-    ctx.strokeStyle = hand.isHolding ? '#f6c453' : 'rgba(236, 239, 244, 0.38)';
+    ctx.fillStyle = hand.isHolding ? 'rgba(246, 196, 83, 0.22)' : 'rgba(14, 17, 22, 0.85)';
+    ctx.strokeStyle = hand.isHolding ? '#f6c453' : 'rgba(57, 229, 140, 0.6)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.roundRect(lx, ly, tw, 18, 6);
     ctx.fill();
     ctx.stroke();
 
+    ctx.fillStyle = hand.isHolding ? '#f6c453' : '#39e58c';
+    ctx.beginPath();
+    ctx.arc(lx + 9, ly + 9, 3, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.fillStyle = hand.isHolding ? '#f6c453' : '#eceff4';
     ctx.textBaseline = 'middle';
-    ctx.fillText(tag, lx + 6, ly + 9.5);
+    ctx.fillText(tag, lx + 15, ly + 9.5);
   }
 
   ctx.restore();

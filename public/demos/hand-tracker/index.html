@@ -55,14 +55,15 @@
       <header class="hud-bar">
         <div class="pane-labels">
           <span class="pill-tag pill-tag--accent">21-Point Hand Tracker</span>
-          <span class="pill-tag">One-Euro Filter + 160ms Hold</span>
+          <span id="stat-engine" class="pill-tag">Engine --</span>
         </div>
         <div class="stats-row">
           <span class="stat-item">FOV <strong id="stat-res">--</strong></span>
           <span class="stat-item">Hands <strong id="stat-hands">0/2</strong></span>
           <span class="stat-item">Render <strong id="stat-fps">0 fps</strong></span>
           <span class="stat-item">Infer <strong id="stat-infer">0.0 ms</strong></span>
-          <span class="stat-item">Conf <strong id="stat-conf">--</strong></span>
+          <span class="stat-item">Real <strong id="stat-real">--</strong></span>
+          <span class="stat-item">Blocked <strong id="stat-blocked">0</strong></span>
         </div>
       </header>
 
@@ -86,8 +87,8 @@
           </label>
           <label class="control-item">
             <span>Smoothing</span>
-            <input id="smoothing-slider" type="range" min="0" max="3" step="1" value="2" />
-            <span id="smoothing-val" class="control-val">Balanced</span>
+            <input id="smoothing-slider" type="range" min="0" max="3" step="1" value="1" />
+            <span id="smoothing-val" class="control-val">Snap</span>
           </label>
           <label class="control-item">
             <span>Light Boost</span>
@@ -96,6 +97,7 @@
           </label>
         </div>
         <div class="tuning-actions">
+          <button id="lead-btn" class="ctrl-btn is-active" type="button">Lead: ON</button>
           <button id="mirror-btn" class="ctrl-btn is-active" type="button">Mirror: ON</button>
           <button id="reset-btn" class="ctrl-btn" type="button">Reset</button>
         </div>

@@ -7,11 +7,13 @@ const skeletonCanvas = document.getElementById('skeleton-canvas');
 const cameraCtx = cameraCanvas.getContext('2d');
 const skeletonCtx = skeletonCanvas.getContext('2d');
 
+const statEngineEl = document.getElementById('stat-engine');
 const statResEl = document.getElementById('stat-res');
 const statHandsEl = document.getElementById('stat-hands');
 const statFpsEl = document.getElementById('stat-fps');
 const statInferEl = document.getElementById('stat-infer');
-const statConfEl = document.getElementById('stat-conf');
+const statRealEl = document.getElementById('stat-real');
+const statBlockedEl = document.getElementById('stat-blocked');
 
 const sensitivitySlider = document.getElementById('sensitivity-slider');
 const sensitivityValEl = document.getElementById('sensitivity-val');
@@ -19,13 +21,15 @@ const smoothingSlider = document.getElementById('smoothing-slider');
 const smoothingValEl = document.getElementById('smoothing-val');
 const lightSlider = document.getElementById('light-slider');
 const lightValEl = document.getElementById('light-val');
+const leadBtn = document.getElementById('lead-btn');
 const mirrorBtn = document.getElementById('mirror-btn');
 const resetBtn = document.getElementById('reset-btn');
 
 const DEFAULTS = {
   threshold: 0.35,
-  smoothing: 2,
+  smoothing: 1,
   lightBoost: 1.0,
+  predictLead: true,
   mirror: true,
 };
 
@@ -40,7 +44,7 @@ const state = {
   lastFpsWindowMs: performance.now(),
 };
 
-const stabilizer = new HandTrackStabilizer(state.smoothing);
+const stabilizer = new HandTrackStabilizer(state.smoothing, state.predictLead);
 let worker = null;
 
 function syncCanvasSize(canvas) {
@@ -74,10 +78,13 @@ function updateControlsUI() {
   sensitivityValEl.textContent = state.threshold.toFixed(2);
 
   smoothingSlider.value = String(state.smoothing);
-  smoothingValEl.textContent = SMOOTHING_PRESETS[state.smoothing]?.label || 'Balanced';
+  smoothingValEl.textContent = SMOOTHING_PRESETS[state.smoothing]?.label || 'Snap';
 
   lightSlider.value = String(state.lightBoost);
   lightValEl.textContent = `${state.lightBoost.toFixed(2)}x`;
+
+  leadBtn.textContent = state.predictLead ? 'Lead: ON' : 'Lead: OFF';
+  leadBtn.classList.toggle('is-active', state.predictLead);
 
   mirrorBtn.textContent = state.mirror ? 'Mirror: ON' : 'Mirror: OFF';
   mirrorBtn.classList.toggle('is-active', state.mirror);
@@ -101,6 +108,12 @@ lightSlider.addEventListener('input', () => {
   pushWorkerConfig();
 });
 
+leadBtn.addEventListener('click', () => {
+  state.predictLead = !state.predictLead;
+  stabilizer.setPredictLead(state.predictLead);
+  updateControlsUI();
+});
+
 mirrorBtn.addEventListener('click', () => {
   state.mirror = !state.mirror;
   updateControlsUI();
@@ -110,8 +123,10 @@ resetBtn.addEventListener('click', () => {
   state.threshold = DEFAULTS.threshold;
   state.smoothing = DEFAULTS.smoothing;
   state.lightBoost = DEFAULTS.lightBoost;
+  state.predictLead = DEFAULTS.predictLead;
   state.mirror = DEFAULTS.mirror;
   stabilizer.setSmoothingLevel(state.smoothing);
+  stabilizer.setPredictLead(state.predictLead);
   stabilizer.reset();
   updateControlsUI();
   pushWorkerConfig();
@@ -139,8 +154,11 @@ async function startCameraAndTracker() {
       if (!msg) return;
 
       if (msg.type === 'ready') {
+        const engine = msg.delegate || 'GPU';
+        statEngineEl.textContent = `512p · ${engine}`;
         document.documentElement.dataset.loaded = '1';
         document.documentElement.dataset.trackerReady = '1';
+        document.documentElement.dataset.delegate = engine;
         return;
       }
 
@@ -150,7 +168,8 @@ async function startCameraAndTracker() {
           state.mediaH = msg.fh;
         }
         state.lastInferMs = msg.inferMs || 0;
-        stabilizer.updateDetections(msg.hands || [], performance.now());
+        document.documentElement.dataset.inferMs = state.lastInferMs.toFixed(1);
+        stabilizer.updateDetections(msg.hands || [], performance.now(), state.lastInferMs);
       }
     };
 
@@ -203,7 +222,7 @@ function updateStatsHUD(nowMs, hands) {
     state.lastFpsWindowMs = nowMs;
   }
 
-  if (nowMs - state.lastStatUpdateMs < 180) return;
+  if (nowMs - state.lastStatUpdateMs < 160) return;
   state.lastStatUpdateMs = nowMs;
 
   if (videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
@@ -215,12 +234,14 @@ function updateStatsHUD(nowMs, hands) {
   statHandsEl.textContent = `${hands.length}/2`;
   statFpsEl.textContent = `${state.fps} fps`;
   statInferEl.textContent = `${state.lastInferMs.toFixed(1)} ms`;
+  statBlockedEl.textContent = String(stabilizer.getRejectedCount());
 
   if (hands.length > 0) {
-    const avgConf = hands.reduce((acc, h) => acc + (h.score || 0), 0) / hands.length;
-    statConfEl.textContent = `${Math.round(avgConf * 100)}%`;
+    const primary = hands[0];
+    const avgReal = hands.reduce((acc, h) => acc + (h.realScore || 0), 0) / hands.length;
+    statRealEl.textContent = `${Math.round(avgReal * 100)}% ${primary.gesture || ''}`.trim();
   } else {
-    statConfEl.textContent = '--';
+    statRealEl.textContent = '--';
   }
 }
 

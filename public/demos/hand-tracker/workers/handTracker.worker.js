@@ -1,5 +1,6 @@
 let detector = null;
 let running = false;
+let activeDelegate = 'GPU';
 let lastTs = 0;
 
 let lightBoost = 1.0;
@@ -8,8 +9,20 @@ let pendingOptions = null;
 let offCanvas = null;
 let offCtx = null;
 
+let activeReader = null;
+let latestFrame = null;
+let wakeProcess = null;
+
+function signalProcess() {
+  if (wakeProcess) {
+    const fn = wakeProcess;
+    wakeProcess = null;
+    fn();
+  }
+}
+
 function ensurePreprocessCanvas(fw, fh) {
-  const maxW = 960;
+  const maxW = 512;
   const scale = fw > maxW ? maxW / fw : 1;
   const tw = Math.max(2, Math.round(fw * scale));
   const th = Math.max(2, Math.round(fh * scale));
@@ -42,21 +55,27 @@ function extractHands(res) {
       };
     }
 
+    const world = res.worldLandmarks?.[i];
     hands.push({
       handedness,
       score,
       landmarks: points,
+      worldLandmarks: world && world.length >= 21 ? world : null,
     });
   }
   return hands;
 }
 
 async function detectFrameSource(source, fw, fh, safeTs) {
-  if (lightBoost > 1.02 && typeof OffscreenCanvas !== 'undefined') {
+  if (typeof OffscreenCanvas !== 'undefined' && fw > 0 && fh > 0) {
     const prep = ensurePreprocessCanvas(fw, fh);
     if (prep) {
-      const contrast = 1 + (lightBoost - 1) * 0.45;
-      prep.ctx.filter = `brightness(${lightBoost.toFixed(2)}) contrast(${contrast.toFixed(2)})`;
+      if (lightBoost > 1.02) {
+        const contrast = 1 + (lightBoost - 1) * 0.45;
+        prep.ctx.filter = `brightness(${lightBoost.toFixed(2)}) contrast(${contrast.toFixed(2)})`;
+      } else {
+        prep.ctx.filter = 'none';
+      }
       prep.ctx.drawImage(source, 0, 0, prep.tw, prep.th);
       prep.ctx.filter = 'none';
       return detector.detectForVideo(prep.canvas, safeTs);
@@ -66,11 +85,84 @@ async function detectFrameSource(source, fw, fh, safeTs) {
   try {
     return detector.detectForVideo(source, safeTs);
   } catch {
-    const bmp = await createImageBitmap(source, { resizeWidth: 640, resizeHeight: 360, resizeQuality: 'low' });
+    const bmp = await createImageBitmap(source, { resizeWidth: 512, resizeHeight: 288, resizeQuality: 'low' });
     try {
       return detector.detectForVideo(bmp, safeTs);
     } finally {
       bmp.close?.();
+    }
+  }
+}
+
+async function readLoop(reader) {
+  for (;;) {
+    let chunk;
+    try {
+      chunk = await reader.read();
+    } catch {
+      signalProcess();
+      break;
+    }
+
+    const { value: frame, done } = chunk;
+    if (done || !running) {
+      frame?.close?.();
+      signalProcess();
+      break;
+    }
+
+    if (latestFrame) {
+      latestFrame.close();
+    }
+    latestFrame = frame;
+    signalProcess();
+  }
+}
+
+async function processLoop() {
+  while (running) {
+    if (!latestFrame) {
+      await new Promise((resolve) => {
+        wakeProcess = resolve;
+      });
+      continue;
+    }
+
+    const frame = latestFrame;
+    latestFrame = null;
+
+    try {
+      if (pendingOptions) {
+        const optsToApply = pendingOptions;
+        pendingOptions = null;
+        try {
+          await detector.setOptions(optsToApply);
+        } catch {
+          // ignore unsupported dynamic option
+        }
+      }
+
+      const rawTs =
+        typeof frame.timestamp === 'number' ? Math.max(0, frame.timestamp / 1000) : performance.now();
+      const safeTs = Math.max(rawTs, lastTs + 1);
+      lastTs = safeTs;
+
+      const fw = frame.displayWidth || frame.codedWidth || 0;
+      const fh = frame.displayHeight || frame.codedHeight || 0;
+      const t0 = performance.now();
+      const res = await detectFrameSource(frame, fw, fh, safeTs);
+      const inferMs = performance.now() - t0;
+
+      postMessage({
+        type: 'hands',
+        hands: extractHands(res),
+        nowMs: safeTs,
+        inferMs,
+        fw,
+        fh,
+      });
+    } finally {
+      frame.close();
     }
   }
 }
@@ -81,6 +173,17 @@ self.onmessage = async (ev) => {
 
   if (type === 'dispose') {
     running = false;
+    if (latestFrame) {
+      latestFrame.close();
+      latestFrame = null;
+    }
+    signalProcess();
+    try {
+      await activeReader?.cancel?.();
+    } catch {
+      // ignore stream cancel race
+    }
+    activeReader = null;
     try {
       detector?.close?.();
     } catch {
@@ -174,58 +277,21 @@ self.onmessage = async (ev) => {
       baseOptions: { modelAssetPath: MODEL_PATH, delegate: 'GPU' },
       ...baseConfig,
     });
+    activeDelegate = 'GPU';
   } catch {
     detector = await HandLandmarker.createFromOptions(vision, {
       baseOptions: { modelAssetPath: MODEL_PATH, delegate: 'CPU' },
       ...baseConfig,
     });
+    activeDelegate = 'CPU';
   }
 
   running = true;
-  postMessage({ type: 'ready' });
+  postMessage({ type: 'ready', delegate: activeDelegate });
 
   if (!readable) return;
 
-  const MIN_DT_MS = 15;
-  const reader = readable.getReader();
-
-  for (;;) {
-    const { value: frame, done } = await reader.read();
-    if (done || !running) break;
-
-    try {
-      const rawTs =
-        typeof frame.timestamp === 'number' ? Math.max(0, frame.timestamp / 1000) : performance.now();
-      if (rawTs - lastTs < MIN_DT_MS) continue;
-      const safeTs = Math.max(rawTs, lastTs + 1);
-      lastTs = safeTs;
-
-      if (pendingOptions) {
-        const optsToApply = pendingOptions;
-        pendingOptions = null;
-        try {
-          await detector.setOptions(optsToApply);
-        } catch {
-          // ignore unsupported dynamic option
-        }
-      }
-
-      const fw = frame.displayWidth || frame.codedWidth || 0;
-      const fh = frame.displayHeight || frame.codedHeight || 0;
-      const t0 = performance.now();
-      const res = await detectFrameSource(frame, fw, fh, safeTs);
-      const inferMs = performance.now() - t0;
-
-      postMessage({
-        type: 'hands',
-        hands: extractHands(res),
-        nowMs: safeTs,
-        inferMs,
-        fw,
-        fh,
-      });
-    } finally {
-      frame.close();
-    }
-  }
+  activeReader = readable.getReader();
+  readLoop(activeReader);
+  processLoop();
 };
