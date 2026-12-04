@@ -1,141 +1,69 @@
-import './style.css';
-import { SharedCamera } from './core/sharedCamera.js';
-import { RailSelector } from './core/railSelector.js';
-import { DeviceDrawer } from './core/deviceDrawer.js';
-import { VFX_REGISTRY } from './vfx/registry.js';
+import './config/theme.css';
+import './styles/base.css';
+import './styles/layout.css';
+import './styles/cameraDrawer.css';
+import './styles/vfxRail.css';
 
-const railEl = document.getElementById('vfx-rail');
-const stageFrame = document.getElementById('stage-frame');
-const sharedWebcamEl = document.getElementById('shared-webcam');
+import { VFX_REGISTRY } from './config/vfxRegistry.js';
+import { ThemeService } from './services/themeService.js';
+import { CameraService } from './services/cameraService.js';
+import { StageController } from './components/stageController.js';
+import { DrawerController } from './components/drawerController.js';
+import { ThemePicker } from './components/themePicker.js';
+import { CameraDrawer } from './components/cameraDrawer.js';
+import { VfxRail } from './components/vfxRail/vfxRail.js';
 
-const leftSlotEl = document.getElementById('left-slot');
-const rightSlotEl = document.getElementById('right-slot');
-const toggleLeftBtn = document.getElementById('toggle-left-btn');
-const toggleRightBtn = document.getElementById('toggle-right-btn');
-const cameraCountEl = document.getElementById('camera-count');
-const cameraListEl = document.getElementById('camera-list');
+const themeService = new ThemeService();
 
-let activeDemoId = VFX_REGISTRY[0]?.id || null;
-let slidePauseUntilMs = 0;
-let refreshDevicesTimerId = null;
+const stageController = new StageController(document.getElementById('stage-frame'));
 
-function stopOutgoingFrameClones() {
-  try {
-    const doc = stageFrame.contentDocument;
-    if (!doc) return;
-    const videos = doc.querySelectorAll('video');
-    for (let i = 0; i < videos.length; i++) {
-      const src = videos[i].srcObject;
-      if (src && typeof src.getTracks === 'function') {
-        const tracks = src.getTracks();
-        for (let t = 0; t < tracks.length; t++) {
-          tracks[t].stop();
-        }
-        videos[i].srcObject = null;
-      }
-    }
-  } catch {
-    // ignore cross-origin or unloading frame access
-  }
-}
-
-function reloadActiveStageDemo() {
-  try {
-    if (stageFrame.contentWindow && stageFrame.getAttribute('src')) {
-      stageFrame.contentWindow.location.reload();
-      return;
-    }
-  } catch {
-    // fallback to reassigning src below
-  }
-  const item = VFX_REGISTRY.find((entry) => entry.id === activeDemoId) || VFX_REGISTRY[0];
-  if (item) {
-    stageFrame.setAttribute('src', item.url);
-  }
-}
-
-function mountDemoById(id) {
-  const item = VFX_REGISTRY.find((entry) => entry.id === id) || VFX_REGISTRY[0];
-  if (!item) return;
-  activeDemoId = item.id;
-  if (stageFrame.getAttribute('src') !== item.url) {
-    stopOutgoingFrameClones();
-    stageFrame.setAttribute('src', item.url);
-  }
-}
-
-const sharedCamera = new SharedCamera(sharedWebcamEl, {
-  onBeforeRelease: () => stopOutgoingFrameClones(),
-  onActiveStreamChanged: () => reloadActiveStageDemo(),
+const cameraService = new CameraService(document.getElementById('shared-webcam'), {
+  onBeforeRelease: () => stageController.stopOutgoingClones(),
+  onActiveStreamChanged: () => stageController.reloadActiveDemo(),
 });
 
-new DeviceDrawer({
-  countEl: cameraCountEl,
-  listEl: cameraListEl,
-  sharedCamera,
+new ThemePicker({
+  listEl: document.getElementById('theme-list'),
+  themeService,
 });
 
-const railSelector = new RailSelector({
-  railEl,
-  sharedCamera,
+new CameraDrawer({
+  countEl: document.getElementById('camera-count'),
+  listEl: document.getElementById('camera-list'),
+  cameraService,
+});
+
+const vfxRail = new VfxRail({
+  railEl: document.getElementById('vfx-rail'),
+  cameraService,
   effects: VFX_REGISTRY,
-  onSelect: (id) => mountDemoById(id),
+  onSelect: (id) => stageController.mountDemo(id),
 });
 
-sharedCamera
+const drawers = new DrawerController({
+  leftSlotEl: document.getElementById('left-slot'),
+  rightSlotEl: document.getElementById('right-slot'),
+  toggleLeftBtn: document.getElementById('toggle-left-btn'),
+  toggleRightBtn: document.getElementById('toggle-right-btn'),
+  onBeforeOpenRight: (now) => {
+    if (vfxRail.lastPreviewMs === 0) {
+      vfxRail.update(now, now / 1000.0);
+    }
+  },
+  onAfterOpenLeft: () => cameraService.refreshDevices(),
+});
+
+cameraService
   .getStream()
-  .then(() => sharedCamera.refreshDevices())
-  .catch(() => sharedCamera.refreshDevices());
+  .then(() => cameraService.refreshDevices())
+  .catch(() => cameraService.refreshDevices());
 
-function setDrawerOpen(side, open) {
-  const isLeft = side === 'left';
-  const slotEl = isLeft ? leftSlotEl : rightSlotEl;
-  const toggleBtn = isLeft ? toggleLeftBtn : toggleRightBtn;
-  const now = performance.now();
-
-  if (!isLeft && open && railSelector.lastPreviewMs === 0) {
-    railSelector.update(now, now / 1000.0);
-  }
-
-  slidePauseUntilMs = now + 300;
-  slotEl.classList.toggle('is-collapsed', !open);
-  slotEl.setAttribute('aria-hidden', open ? 'false' : 'true');
-  toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-
-  if (isLeft) {
-    toggleBtn.textContent = open ? '<' : '>';
-    if (refreshDevicesTimerId !== null) {
-      clearTimeout(refreshDevicesTimerId);
-      refreshDevicesTimerId = null;
-    }
-    if (open) {
-      refreshDevicesTimerId = setTimeout(() => {
-        refreshDevicesTimerId = null;
-        sharedCamera.refreshDevices();
-      }, 310);
-    }
-  } else {
-    toggleBtn.textContent = open ? '>' : '<';
-  }
-}
-
-toggleLeftBtn.addEventListener('click', () => {
-  const isCurrentlyOpen = !leftSlotEl.classList.contains('is-collapsed');
-  setDrawerOpen('left', !isCurrentlyOpen);
-});
-
-toggleRightBtn.addEventListener('click', () => {
-  const isCurrentlyOpen = !rightSlotEl.classList.contains('is-collapsed');
-  setDrawerOpen('right', !isCurrentlyOpen);
-});
-
-mountDemoById(VFX_REGISTRY[0].id);
+stageController.mountDemo(VFX_REGISTRY[0]?.id);
 
 function loop(nowMs) {
   requestAnimationFrame(loop);
-
-  if (!rightSlotEl.classList.contains('is-collapsed') && nowMs >= slidePauseUntilMs) {
-    railSelector.update(nowMs, nowMs / 1000.0);
+  if (drawers.isRightOpen() && !drawers.isSlidePaused(nowMs)) {
+    vfxRail.update(nowMs, nowMs / 1000.0);
   }
 }
 

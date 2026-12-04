@@ -1,0 +1,95 @@
+:root {
+  --radius-xl: 28px;
+  --radius-md: 12px;
+  --radius-sm: 8px;
+  --left-drawer-w: clamp(264px, 22vw, 316px);
+  --right-drawer-w: clamp(220px, 20vw, 290px);
+  --slide-dur: 0.28s;
+  --slide-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --border-thick: 3px solid var(--border-frame);
+}
+
+/* Studio Neutral Graphite (Default) */
+:root,
+:root[data-theme='graphite'] {
+  --bg-app: #1c1d21;
+  --bg-drawer: #25272c;
+  --bg-card: #2e3138;
+  --bg-card-active: #363a43;
+  --border-frame: #3e424b;
+  --border-card: #484d58;
+  --border-divider: #383c45;
+  --text-primary: #eceff4;
+  --text-muted: #9aa1ae;
+  --toggle-hover-bg: #2b2e35;
+  --btn-bg: #25272c;
+  --btn-text: #eceff4;
+  --btn-border: #5a606e;
+  --btn-hover-bg: #eceff4;
+  --btn-hover-text: #16171a;
+  --btn-connected-bg: #eceff4;
+  --btn-connected-text: #16171a;
+  --badge-bg: #eceff4;
+  --badge-text: #16171a;
+  --card-active-outline: #eceff4;
+  --credit-text: #9aa1ae;
+  --credit-link: #eceff4;
+  --credit-link-underline: rgba(236, 239, 244, 0.35);
+  --error-text: #ff6b81;
+}
+
+/* Warm Anodized Titanium */
+:root[data-theme='titanium'] {
+  --bg-app: #d6d5d0;
+  --bg-drawer: #e4e3df;
+  --bg-card: #efece6;
+  --bg-card-active: #ffffff;
+  --border-frame: #18181a;
+  --border-card: #18181a;
+  --border-divider: #18181a;
+  --text-primary: #18181a;
+  --text-muted: #525257;
+  --toggle-hover-bg: #c8c7c1;
+  --btn-bg: #efece6;
+  --btn-text: #18181a;
+  --btn-border: #18181a;
+  --btn-hover-bg: #18181a;
+  --btn-hover-text: #ffffff;
+  --btn-connected-bg: #18181a;
+  --btn-connected-text: #ffffff;
+  --badge-bg: #18181a;
+  --badge-text: #ffffff;
+  --card-active-outline: #18181a;
+  --credit-text: #4a4a4f;
+  --credit-link: #18181a;
+  --credit-link-underline: rgba(24, 24, 26, 0.4);
+  --error-text: #b00020;
+}
+
+/* Exhibition Obsidian */
+:root[data-theme='obsidian'] {
+  --bg-app: #0e1116;
+  --bg-drawer: #161b22;
+  --bg-card: #1f2630;
+  --bg-card-active: #262f3b;
+  --border-frame: #30363d;
+  --border-card: #3b434d;
+  --border-divider: #293038;
+  --text-primary: #e6edf3;
+  --text-muted: #8b949e;
+  --toggle-hover-bg: #1c222b;
+  --btn-bg: #161b22;
+  --btn-text: #e6edf3;
+  --btn-border: #48525e;
+  --btn-hover-bg: #58a6ff;
+  --btn-hover-text: #0d1117;
+  --btn-connected-bg: #58a6ff;
+  --btn-connected-text: #0d1117;
+  --badge-bg: #58a6ff;
+  --badge-text: #0d1117;
+  --card-active-outline: #58a6ff;
+  --credit-text: #8b949e;
+  --credit-link: #e6edf3;
+  --credit-link-underline: rgba(230, 237, 243, 0.35);
+  --error-text: #ff7b72;
+}

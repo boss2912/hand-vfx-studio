@@ -20,11 +20,11 @@ function sleep(ms) {
 }
 
 /**
- * Holds a single hardware webcam stream (prioritizing external USB cameras)
- * and hands out instant stream.clone() streams to every demo iframe so switching
- * demos never hits UVC NotReadableError hardware lock contention.
+ * Manages a single hardware webcam stream (prioritizing external USB cameras)
+ * and issues cloned streams to demo iframes so switching cameras or demos
+ * avoids UVC NotReadableError hardware lock contention.
  */
-export class SharedCamera {
+export class CameraService {
   constructor(videoEl, options = {}) {
     this.videoEl = videoEl;
     this.onBeforeRelease = options.onBeforeRelease || null;

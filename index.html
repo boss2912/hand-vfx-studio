@@ -11,11 +11,19 @@
       <div id="left-slot" class="drawer-slot drawer-slot--left is-collapsed" aria-hidden="true">
         <aside id="left-drawer" class="side-drawer">
           <div class="drawer-inner drawer-inner--left">
-            <div class="drawer-header">
-              <span class="drawer-title">Cameras</span>
-              <span id="camera-count" class="camera-count-badge">0</span>
-            </div>
-            <div id="camera-list" class="camera-list"></div>
+            <section class="drawer-section drawer-section--compact">
+              <div class="drawer-header">
+                <span class="drawer-title">Theme</span>
+              </div>
+              <div id="theme-list" class="theme-list" role="radiogroup" aria-label="Background theme"></div>
+            </section>
+            <section class="drawer-section drawer-section--fill">
+              <div class="drawer-header">
+                <span class="drawer-title">Cameras</span>
+                <span id="camera-count" class="camera-count-badge">0</span>
+              </div>
+              <div id="camera-list" class="camera-list"></div>
+            </section>
           </div>
         </aside>
       </div>

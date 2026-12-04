@@ -2,14 +2,14 @@
  * Renders connected camera count and device cards inside the left drawer,
  * allowing port-independent switching between any detected video inputs.
  */
-export class DeviceDrawer {
-  constructor({ countEl, listEl, sharedCamera }) {
+export class CameraDrawer {
+  constructor({ countEl, listEl, cameraService }) {
     this.countEl = countEl;
     this.listEl = listEl;
-    this.sharedCamera = sharedCamera;
+    this.cameraService = cameraService;
     this.lastRenderKey = '';
 
-    this.unsubscribe = this.sharedCamera.subscribe((state) => {
+    this.unsubscribe = this.cameraService.subscribe((state) => {
       this.render(state);
     });
   }
@@ -80,7 +80,7 @@ export class DeviceDrawer {
           btn.textContent = 'Connect';
           btn.disabled = Boolean(state.switchingDeviceId);
           btn.addEventListener('click', () => {
-            this.sharedCamera.selectCamera(dev.deviceId).catch(() => {});
+            this.cameraService.selectCamera(dev.deviceId).catch(() => {});
           });
         }
 

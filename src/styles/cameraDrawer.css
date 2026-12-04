@@ -1,0 +1,181 @@
+.drawer-section--compact {
+  flex: 0 0 auto;
+}
+
+.drawer-section--fill {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 2px solid var(--border-divider);
+}
+
+.drawer-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.theme-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.theme-btn {
+  min-width: 0;
+  height: 34px;
+  padding: 0 4px;
+  border: 2px solid var(--btn-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.theme-btn:hover {
+  border-color: var(--text-primary);
+}
+
+.theme-btn.is-active {
+  background-color: var(--btn-connected-bg);
+  color: var(--btn-connected-text);
+  border-color: var(--btn-connected-bg);
+}
+
+.theme-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.65);
+  flex: 0 0 auto;
+}
+
+.camera-count-badge {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background-color: var(--badge-bg);
+  color: var(--badge-text);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.camera-list {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.camera-list::-webkit-scrollbar {
+  display: none;
+}
+
+.device-card {
+  border: 2px solid var(--border-card);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background-color: var(--bg-card);
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.device-card.is-active {
+  background-color: var(--bg-card-active);
+}
+
+.device-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  word-break: break-word;
+  line-height: 1.35;
+}
+
+.device-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.connect-btn {
+  width: 100%;
+  height: 34px;
+  border: 2px solid var(--btn-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--btn-bg);
+  color: var(--btn-text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.connect-btn:hover:not(:disabled) {
+  background-color: var(--btn-hover-bg);
+  color: var(--btn-hover-text);
+  border-color: var(--btn-hover-bg);
+}
+
+.connect-btn.is-connected {
+  background-color: var(--btn-connected-bg);
+  color: var(--btn-connected-text);
+  border-color: var(--btn-connected-bg);
+  cursor: default;
+}
+
+.connect-btn:disabled:not(.is-connected) {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.device-empty {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 8px 4px;
+}
+
+.device-error {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--error-text);
+  padding: 4px;
+  word-break: break-word;
+}
