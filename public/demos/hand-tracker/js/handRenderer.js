@@ -265,4 +265,68 @@ export function renderSkeletonPane(ctx, canvasW, canvasH, mediaW, mediaH, hands,
   for (let i = 0; i < hands.length; i++) {
     drawSkeleton(ctx, rect, hands[i], opts.mirror, { showLabels: true });
   }
+
+  drawLayerPanel(ctx, canvasW, hands[0], opts.useRgbFilter);
+}
+
+function drawLayerPanel(ctx, canvasW, hand, useRgbFilter) {
+  if (!hand?.layers) return;
+
+  const panelW = 164;
+  const panelH = 98;
+  const px = Math.max(10, canvasW - panelW - 10);
+  const py = 10;
+
+  ctx.save();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = 'rgba(14, 17, 22, 0.86)';
+  ctx.strokeStyle = 'rgba(216, 222, 233, 0.25)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(px, py, panelW, panelH, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  const rows = [
+    { key: 'L1 Model', val: hand.layers.model, color: '#4ea8de' },
+    { key: useRgbFilter ? 'L2 RGB' : 'L2 RGB OFF', val: hand.layers.rgb, color: '#d9a441' },
+    { key: 'L3 Palm', val: hand.layers.palm, color: '#52b788' },
+    { key: 'L4 Joints', val: hand.layers.joints, color: '#9d7cd8' },
+    { key: 'L5 Motion', val: hand.layers.temporal, color: '#e06c75' },
+  ];
+
+  ctx.font = '600 10px system-ui, -apple-system, sans-serif';
+  ctx.textBaseline = 'middle';
+
+  for (let i = 0; i < rows.length; i++) {
+    const ry = py + 12 + i * 17;
+    const barX = px + 68;
+    const barW = 54;
+    const pct = Math.round((rows[i].val || 0) * 100);
+
+    ctx.fillStyle = '#9aa1ae';
+    ctx.textAlign = 'left';
+    ctx.fillText(rows[i].key, px + 8, ry);
+
+    ctx.fillStyle = '#252b36';
+    ctx.fillRect(barX, ry - 3, barW, 6);
+    ctx.fillStyle = rows[i].color;
+    ctx.fillRect(barX, ry - 3, Math.round(barW * Math.min(1, Math.max(0, rows[i].val || 0))), 6);
+
+    ctx.fillStyle = '#eceff4';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${pct}%`, px + panelW - 8, ry);
+  }
+
+  // Live sampled RGB skin color swatch inside top-right corner
+  const rgb = hand.rgbMetrics?.meanRgb;
+  if (rgb && useRgbFilter) {
+    ctx.fillStyle = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+    ctx.strokeStyle = '#d8dee9';
+    ctx.lineWidth = 1;
+    ctx.fillRect(px + 54, py + 24, 9, 9);
+    ctx.strokeRect(px + 54, py + 24, 9, 9);
+  }
+
+  ctx.restore();
 }

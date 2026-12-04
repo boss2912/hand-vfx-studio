@@ -25,15 +25,23 @@ function computeAnchor(landmarks) {
   };
 }
 
+function computeTemporalScore(prevAnchor, nextAnchor) {
+  if (!prevAnchor || !nextAnchor) return 1.0;
+  const jump = Math.hypot(nextAnchor.x - prevAnchor.x, nextAnchor.y - prevAnchor.y);
+  if (jump <= 0.18) return 1.0;
+  if (jump >= 0.48) return 0.15;
+  return 1.0 - ((jump - 0.18) / 0.3) * 0.8;
+}
+
 /**
- * Maintains up to 2 spatially matched hand slots with anatomical hysteresis validation,
- * 2-frame birth confirmation, One-Euro adaptive filtering, velocity lead prediction,
- * and adaptive inter-frame hold to prevent strobe flicker.
+ * Maintains up to 2 spatially matched hand slots with 5-layer anatomical + RGB validation,
+ * One-Euro adaptive filtering, velocity lead prediction, and adaptive anti-flicker hold.
  */
 export class HandTrackStabilizer {
-  constructor(smoothingLevel = 1, predictLead = true) {
+  constructor(smoothingLevel = 1, predictLead = true, useRgbFilter = true) {
     this.smoothingLevel = smoothingLevel;
     this.predictLead = predictLead;
+    this.useRgbFilter = useRgbFilter;
     this.lastInferMs = 0;
     this.rejectedCount = 0;
 
@@ -47,7 +55,8 @@ export class HandTrackStabilizer {
       handedness: null,
       score: 0,
       realScore: 0,
-      anatomyScore: 0,
+      layers: null,
+      rgbMetrics: null,
       fingerStates: null,
       extendedCount: 0,
       gesture: '',
@@ -69,6 +78,10 @@ export class HandTrackStabilizer {
     this.predictLead = Boolean(enabled);
   }
 
+  setUseRgbFilter(enabled) {
+    this.useRgbFilter = Boolean(enabled);
+  }
+
   getRejectedCount() {
     return this.rejectedCount;
   }
@@ -80,6 +93,8 @@ export class HandTrackStabilizer {
       this.slots[i].confirmFrames = 0;
       this.slots[i].landmarks = null;
       this.slots[i].velocities = null;
+      this.slots[i].layers = null;
+      this.slots[i].rgbMetrics = null;
       this.slots[i].smoother.reset();
     }
   }
@@ -109,7 +124,7 @@ export class HandTrackStabilizer {
     const usedCandidates = new Set();
     const matchedSlots = new Set();
 
-    // 1. Match active/pending slots first with hysteresis validation (isAlreadyTracked = true)
+    // 1. Match active/pending slots first with hysteresis + L5 temporal continuity
     for (let s = 0; s < this.slots.length; s++) {
       const slot = this.slots[s];
       if (!slot.active || nowMs - slot.lastSeenMs > holdWindow) continue;
@@ -131,7 +146,12 @@ export class HandTrackStabilizer {
 
       if (bestIdx !== -1) {
         usedCandidates.add(bestIdx);
-        const analysis = validateAndAnalyzeHand(candidates[bestIdx].hand, aspect, true);
+        const temporalScore = computeTemporalScore(slot.anchor, candidates[bestIdx].anchor);
+        const analysis = validateAndAnalyzeHand(candidates[bestIdx].hand, aspect, {
+          isAlreadyTracked: true,
+          useRgbFilter: this.useRgbFilter,
+          temporalScore,
+        });
         if (analysis.isRealHand) {
           matchedSlots.add(s);
           this.applyToSlot(slot, candidates[bestIdx], analysis, nowMs);
@@ -144,7 +164,11 @@ export class HandTrackStabilizer {
     // 2. Assign remaining detections to free slots with strict birth validation
     for (let d = 0; d < candidates.length; d++) {
       if (usedCandidates.has(d)) continue;
-      const analysis = validateAndAnalyzeHand(candidates[d].hand, aspect, false);
+      const analysis = validateAndAnalyzeHand(candidates[d].hand, aspect, {
+        isAlreadyTracked: false,
+        useRgbFilter: this.useRgbFilter,
+        temporalScore: 1.0,
+      });
       if (!analysis.isRealHand) {
         this.rejectedCount++;
         continue;
@@ -195,7 +219,8 @@ export class HandTrackStabilizer {
     slot.handedness = hand.handedness;
     slot.score = hand.score;
     slot.realScore = analysis.realScore;
-    slot.anatomyScore = analysis.anatomyScore;
+    slot.layers = analysis.layers;
+    slot.rgbMetrics = analysis.rgbMetrics;
     slot.fingerStates = analysis.fingerStates;
     slot.extendedCount = analysis.extendedCount;
     slot.gesture = analysis.gesture;
@@ -258,7 +283,8 @@ export class HandTrackStabilizer {
         handedness: slot.handedness,
         score: slot.score,
         realScore: slot.realScore,
-        anatomyScore: slot.anatomyScore,
+        layers: slot.layers,
+        rgbMetrics: slot.rgbMetrics,
         fingerStates: slot.fingerStates,
         extendedCount: slot.extendedCount,
         gesture: slot.gesture,

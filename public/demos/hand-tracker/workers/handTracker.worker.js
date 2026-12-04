@@ -21,10 +21,18 @@ let pendingOptions = null;
 
 let offCanvas = null;
 let offCtx = null;
+let roiCanvas = null;
+let roiCtx = null;
 
 let activeReader = null;
 let latestFrame = null;
 let wakeProcess = null;
+
+const ROI_SAMPLE_INDICES = [0, 1, 2, 5, 6, 9, 10, 13, 14, 17, 18];
+
+function clamp(v, min, max) {
+  return v < min ? min : v > max ? max : v;
+}
 
 function signalProcess() {
   if (wakeProcess) {
@@ -47,7 +55,119 @@ function ensurePreprocessCanvas(fw, fh) {
   return offCtx ? { canvas: offCanvas, ctx: offCtx, tw, th } : null;
 }
 
-function extractHands(res) {
+function ensureRoiCanvas() {
+  if (typeof OffscreenCanvas === 'undefined') return null;
+  if (!roiCanvas) {
+    roiCanvas = new OffscreenCanvas(16, 16);
+    roiCtx = roiCanvas.getContext('2d', { willReadFrequently: true, alpha: false });
+  }
+  return roiCtx;
+}
+
+function analyzeHandRgb(sourceCanvas, lm) {
+  const ctx = ensureRoiCanvas();
+  if (!ctx || !sourceCanvas) return null;
+
+  const sw = sourceCanvas.width;
+  const sh = sourceCanvas.height;
+  if (!sw || !sh) return null;
+
+  let minX = 1;
+  let maxX = 0;
+  let minY = 1;
+  let maxY = 0;
+  for (let i = 0; i < 21; i++) {
+    const p = lm[i];
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+
+  const pad = Math.max(0.03, Math.max(maxX - minX, maxY - minY) * 0.15);
+  const x0 = clamp(minX - pad, 0, 0.96);
+  const y0 = clamp(minY - pad, 0, 0.96);
+  const x1 = clamp(maxX + pad, x0 + 0.04, 1);
+  const y1 = clamp(maxY + pad, y0 + 0.04, 1);
+  const spanX = Math.max(x1 - x0, 0.04);
+  const spanY = Math.max(y1 - y0, 0.04);
+
+  const sx = x0 * sw;
+  const sy = y0 * sh;
+  const cw = Math.max(2, spanX * sw);
+  const ch = Math.max(2, spanY * sh);
+
+  ctx.drawImage(sourceCanvas, sx, sy, cw, ch, 0, 0, 16, 16);
+  const data = ctx.getImageData(0, 0, 16, 16).data;
+
+  // Include palm center alongside interior skeleton joints
+  const samples = new Array(ROI_SAMPLE_INDICES.length + 1);
+  for (let i = 0; i < ROI_SAMPLE_INDICES.length; i++) {
+    samples[i] = lm[ROI_SAMPLE_INDICES[i]];
+  }
+  samples[ROI_SAMPLE_INDICES.length] = {
+    x: (lm[0].x + lm[5].x + lm[9].x + lm[17].x) * 0.25,
+    y: (lm[0].y + lm[5].y + lm[9].y + lm[17].y) * 0.25,
+  };
+
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let rgbHits = 0;
+  let ycbcrHits = 0;
+
+  for (let i = 0; i < samples.length; i++) {
+    const p = samples[i];
+    const ix = clamp(Math.round(((p.x - x0) / spanX) * 15), 0, 15);
+    const iy = clamp(Math.round(((p.y - y0) / spanY) * 15), 0, 15);
+    const off = (iy * 16 + ix) * 4;
+    const r = data[off];
+    const g = data[off + 1];
+    const b = data[off + 2];
+
+    sumR += r;
+    sumG += g;
+    sumB += b;
+
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    if (r > 60 && g > 30 && b > 15 && r > g && r > b && r - g > 8 && maxC - minC > 12) {
+      rgbHits++;
+    }
+
+    const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+    const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+    if (cb >= 75 && cb <= 130 && cr >= 130 && cr <= 178) {
+      ycbcrHits++;
+    }
+  }
+
+  const n = samples.length;
+  const meanR = sumR / n;
+  const meanG = sumG / n;
+  const meanB = sumB / n;
+
+  const corners = [0, 15 * 4, 15 * 16 * 4, (15 * 16 + 15) * 4];
+  let cornerDistSum = 0;
+  for (let c = 0; c < corners.length; c++) {
+    const off = corners[c];
+    cornerDistSum += Math.hypot(data[off] - meanR, data[off + 1] - meanG, data[off + 2] - meanB);
+  }
+  const fgContrast = clamp(cornerDistSum / (corners.length * 75), 0, 1);
+  const rgbSkinRatio = rgbHits / n;
+  const ycbcrRatio = ycbcrHits / n;
+  const rgbScore = clamp(0.45 * ycbcrRatio + 0.35 * rgbSkinRatio + 0.2 * fgContrast, 0, 1);
+
+  return {
+    meanRgb: [Math.round(meanR), Math.round(meanG), Math.round(meanB)],
+    rgbSkinRatio,
+    ycbcrRatio,
+    fgContrast,
+    rgbScore,
+  };
+}
+
+function extractHands(res, prepCanvas) {
   const hands = [];
   if (!res?.landmarks?.length) return hands;
 
@@ -69,11 +189,14 @@ function extractHands(res) {
     }
 
     const world = res.worldLandmarks?.[i];
+    const rgbMetrics = prepCanvas ? analyzeHandRgb(prepCanvas, points) : null;
+
     hands.push({
       handedness,
       score,
       landmarks: points,
       worldLandmarks: world && world.length >= 21 ? world : null,
+      rgbMetrics,
     });
   }
   return hands;
@@ -91,16 +214,17 @@ async function detectFrameSource(source, fw, fh, safeTs) {
       }
       prep.ctx.drawImage(source, 0, 0, prep.tw, prep.th);
       prep.ctx.filter = 'none';
-      return detector.detectForVideo(prep.canvas, safeTs);
+      const res = detector.detectForVideo(prep.canvas, safeTs);
+      return { res, prepCanvas: prep.canvas };
     }
   }
 
   try {
-    return detector.detectForVideo(source, safeTs);
+    return { res: detector.detectForVideo(source, safeTs), prepCanvas: null };
   } catch {
     const bmp = await createImageBitmap(source, { resizeWidth: 320, resizeHeight: 180, resizeQuality: 'low' });
     try {
-      return detector.detectForVideo(bmp, safeTs);
+      return { res: detector.detectForVideo(bmp, safeTs), prepCanvas: null };
     } finally {
       bmp.close?.();
     }
@@ -163,12 +287,13 @@ async function processLoop() {
       const fw = frame.displayWidth || frame.codedWidth || 0;
       const fh = frame.displayHeight || frame.codedHeight || 0;
       const t0 = performance.now();
-      const res = await detectFrameSource(frame, fw, fh, safeTs);
+      const { res, prepCanvas } = await detectFrameSource(frame, fw, fh, safeTs);
+      const hands = extractHands(res, prepCanvas);
       const inferMs = performance.now() - t0;
 
       postMessage({
         type: 'hands',
-        hands: extractHands(res),
+        hands,
         nowMs: safeTs,
         inferMs,
         fw,
@@ -247,11 +372,12 @@ self.onmessage = async (ev) => {
       const t0 = performance.now();
       const fw = bmp.width || 0;
       const fh = bmp.height || 0;
-      const res = await detectFrameSource(bmp, fw, fh, safeTs);
+      const { res, prepCanvas } = await detectFrameSource(bmp, fw, fh, safeTs);
+      const hands = extractHands(res, prepCanvas);
       const inferMs = performance.now() - t0;
       postMessage({
         type: 'hands',
-        hands: extractHands(res),
+        hands,
         nowMs: safeTs,
         inferMs,
         fw,

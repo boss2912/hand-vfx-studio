@@ -21,6 +21,7 @@ const smoothingSlider = document.getElementById('smoothing-slider');
 const smoothingValEl = document.getElementById('smoothing-val');
 const lightSlider = document.getElementById('light-slider');
 const lightValEl = document.getElementById('light-val');
+const rgbBtn = document.getElementById('rgb-btn');
 const leadBtn = document.getElementById('lead-btn');
 const mirrorBtn = document.getElementById('mirror-btn');
 const resetBtn = document.getElementById('reset-btn');
@@ -29,6 +30,7 @@ const DEFAULTS = {
   threshold: 0.35,
   smoothing: 1,
   lightBoost: 1.0,
+  useRgbFilter: true,
   predictLead: true,
   mirror: true,
 };
@@ -44,7 +46,7 @@ const state = {
   lastFpsWindowMs: performance.now(),
 };
 
-const stabilizer = new HandTrackStabilizer(state.smoothing, state.predictLead);
+const stabilizer = new HandTrackStabilizer(state.smoothing, state.predictLead, state.useRgbFilter);
 let worker = null;
 
 function probeGpuRenderer() {
@@ -107,6 +109,10 @@ function updateControlsUI() {
   lightSlider.value = String(state.lightBoost);
   lightValEl.textContent = `${state.lightBoost.toFixed(2)}x`;
 
+  rgbBtn.textContent = state.useRgbFilter ? 'RGB Filter: ON' : 'RGB Filter: OFF';
+  rgbBtn.classList.toggle('is-active', state.useRgbFilter);
+  document.documentElement.dataset.rgbFilter = state.useRgbFilter ? 'on' : 'off';
+
   leadBtn.textContent = state.predictLead ? 'Lead: ON' : 'Lead: OFF';
   leadBtn.classList.toggle('is-active', state.predictLead);
 
@@ -132,6 +138,12 @@ lightSlider.addEventListener('input', () => {
   pushWorkerConfig();
 });
 
+rgbBtn.addEventListener('click', () => {
+  state.useRgbFilter = !state.useRgbFilter;
+  stabilizer.setUseRgbFilter(state.useRgbFilter);
+  updateControlsUI();
+});
+
 leadBtn.addEventListener('click', () => {
   state.predictLead = !state.predictLead;
   stabilizer.setPredictLead(state.predictLead);
@@ -147,9 +159,11 @@ resetBtn.addEventListener('click', () => {
   state.threshold = DEFAULTS.threshold;
   state.smoothing = DEFAULTS.smoothing;
   state.lightBoost = DEFAULTS.lightBoost;
+  state.useRgbFilter = DEFAULTS.useRgbFilter;
   state.predictLead = DEFAULTS.predictLead;
   state.mirror = DEFAULTS.mirror;
   stabilizer.setSmoothingLevel(state.smoothing);
+  stabilizer.setUseRgbFilter(state.useRgbFilter);
   stabilizer.setPredictLead(state.predictLead);
   stabilizer.reset();
   updateControlsUI();
@@ -288,6 +302,7 @@ function renderLoop(nowMs) {
 
   renderSkeletonPane(skeletonCtx, skelSize.w, skelSize.h, state.mediaW, state.mediaH, renderHands, {
     mirror: state.mirror,
+    useRgbFilter: state.useRgbFilter,
   });
 
   updateStatsHUD(nowMs, renderHands);
