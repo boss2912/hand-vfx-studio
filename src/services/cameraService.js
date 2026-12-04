@@ -161,11 +161,16 @@ export class CameraService {
                   deviceId: { exact: chosen.deviceId },
                   width: { ideal: 1280 },
                   height: { ideal: 720 },
+                  frameRate: { ideal: 60 },
                 },
                 audio: false,
               }
             : {
-                video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+                video: {
+                  width: { ideal: 1280 },
+                  height: { ideal: 720 },
+                  frameRate: { ideal: 60 },
+                },
                 audio: false,
               };
 

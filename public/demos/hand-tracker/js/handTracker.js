@@ -3,14 +3,14 @@ import { validateAndAnalyzeHand } from './handValidator.js';
 
 export const SMOOTHING_PRESETS = {
   0: { label: 'Raw', minCutoff: 999, beta: 0 },
-  1: { label: 'Snap', minCutoff: 3.5, beta: 0.75 },
-  2: { label: 'Balanced', minCutoff: 2.2, beta: 0.45 },
-  3: { label: 'Steady', minCutoff: 1.0, beta: 0.16 },
+  1: { label: 'Snap', minCutoff: 5.5, beta: 1.2 },
+  2: { label: 'Balanced', minCutoff: 2.8, beta: 0.55 },
+  3: { label: 'Steady', minCutoff: 1.2, beta: 0.2 },
 };
 
-const CONFIRM_REQUIRED = 2;
+const CONFIRM_REQUIRED = 1;
 const MATCH_MAX_DIST = 0.28;
-const MAX_LEAD_SEC = 0.032;
+const MAX_LEAD_SEC = 0.045;
 
 function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;

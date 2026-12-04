@@ -4,8 +4,8 @@ import { renderCameraPane, renderSkeletonPane } from './handRenderer.js';
 const videoEl = document.getElementById('video');
 const cameraCanvas = document.getElementById('camera-canvas');
 const skeletonCanvas = document.getElementById('skeleton-canvas');
-const cameraCtx = cameraCanvas.getContext('2d');
-const skeletonCtx = skeletonCanvas.getContext('2d');
+const cameraCtx = cameraCanvas.getContext('2d', { alpha: false, desynchronized: true });
+const skeletonCtx = skeletonCanvas.getContext('2d', { alpha: false, desynchronized: true });
 
 const statEngineEl = document.getElementById('stat-engine');
 const statResEl = document.getElementById('stat-res');
@@ -47,11 +47,35 @@ const state = {
 const stabilizer = new HandTrackStabilizer(state.smoothing, state.predictLead);
 let worker = null;
 
+function probeGpuRenderer() {
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2', { powerPreference: 'high-performance' }) || c.getContext('webgl');
+    if (!gl) return 'unknown';
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) {
+      return String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || 'WebGL2');
+    }
+    return String(gl.getParameter(gl.RENDERER) || 'WebGL2');
+  } catch {
+    return 'unknown';
+  }
+}
+
+function shortenGpuName(raw) {
+  if (!raw || raw === 'unknown') return 'WebGL';
+  const rtx = raw.match(/RTX\s*\d{4}/i) || raw.match(/GTX\s*\d{4}/i);
+  if (rtx) return rtx[0].toUpperCase();
+  if (/AMD\s*Radeon/i.test(raw)) return 'AMD Radeon';
+  if (/Intel.*Graphics|UHD|Iris/i.test(raw)) return 'Intel GPU';
+  if (/Apple/i.test(raw)) return 'Apple GPU';
+  return 'WebGL';
+}
+
 function syncCanvasSize(canvas) {
   const rect = canvas.getBoundingClientRect();
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-  const targetW = Math.max(2, Math.round(rect.width * dpr));
-  const targetH = Math.max(2, Math.round(rect.height * dpr));
+  const targetW = Math.max(2, Math.round(rect.width));
+  const targetH = Math.max(2, Math.round(rect.height));
   if (canvas.width !== targetW || canvas.height !== targetH) {
     canvas.width = targetW;
     canvas.height = targetH;
@@ -135,6 +159,10 @@ resetBtn.addEventListener('click', () => {
 async function startCameraAndTracker() {
   if (!navigator.mediaDevices?.getUserMedia) return;
 
+  const gpuRenderer = probeGpuRenderer();
+  const shortGpu = shortenGpuName(gpuRenderer);
+  document.documentElement.dataset.gpuRenderer = gpuRenderer;
+
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60, max: 60 } },
@@ -155,7 +183,7 @@ async function startCameraAndTracker() {
 
       if (msg.type === 'ready') {
         const engine = msg.delegate || 'GPU';
-        statEngineEl.textContent = `384p · ${engine}`;
+        statEngineEl.textContent = `320p · ${engine} (${shortGpu})`;
         document.documentElement.dataset.loaded = '1';
         document.documentElement.dataset.trackerReady = '1';
         document.documentElement.dataset.delegate = engine;
@@ -205,7 +233,7 @@ async function startCameraAndTracker() {
             // ignore transient frame error
           }
         }
-        setTimeout(pumpBitmap, 22);
+        setTimeout(pumpBitmap, 20);
       };
       pumpBitmap();
     }

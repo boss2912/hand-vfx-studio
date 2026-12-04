@@ -1,3 +1,16 @@
+(function patchWorkerWebGLContext() {
+  if (typeof OffscreenCanvas === 'undefined' || typeof OffscreenCanvas.prototype.getContext !== 'function') {
+    return;
+  }
+  const orig = OffscreenCanvas.prototype.getContext;
+  OffscreenCanvas.prototype.getContext = function (type, attrs) {
+    if (type === 'webgl2' || type === 'webgl') {
+      return orig.call(this, type, Object.assign({ powerPreference: 'high-performance' }, attrs || {}));
+    }
+    return orig.call(this, type, attrs);
+  };
+})();
+
 let detector = null;
 let running = false;
 let activeDelegate = 'GPU';
@@ -22,7 +35,7 @@ function signalProcess() {
 }
 
 function ensurePreprocessCanvas(fw, fh) {
-  const maxW = 384;
+  const maxW = 320;
   const scale = fw > maxW ? maxW / fw : 1;
   const tw = Math.max(2, Math.round(fw * scale));
   const th = Math.max(2, Math.round(fh * scale));
@@ -85,7 +98,7 @@ async function detectFrameSource(source, fw, fh, safeTs) {
   try {
     return detector.detectForVideo(source, safeTs);
   } catch {
-    const bmp = await createImageBitmap(source, { resizeWidth: 512, resizeHeight: 288, resizeQuality: 'low' });
+    const bmp = await createImageBitmap(source, { resizeWidth: 320, resizeHeight: 180, resizeQuality: 'low' });
     try {
       return detector.detectForVideo(bmp, safeTs);
     } finally {

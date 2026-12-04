@@ -7,6 +7,20 @@
     <link rel="stylesheet" href="./styles.css" />
     <script id="studio-bridge">
       (function () {
+        function patchGetContext(Proto) {
+          if (!Proto || !Proto.prototype || typeof Proto.prototype.getContext !== 'function') return;
+          var orig = Proto.prototype.getContext;
+          Proto.prototype.getContext = function (type, attrs) {
+            if (type === 'webgl2' || type === 'webgl') {
+              var merged = Object.assign({ powerPreference: 'high-performance' }, attrs || {});
+              return orig.call(this, type, merged);
+            }
+            return orig.call(this, type, attrs);
+          };
+        }
+        patchGetContext(window.HTMLCanvasElement);
+        patchGetContext(window.OffscreenCanvas);
+
         var md = navigator.mediaDevices;
         if (!md || typeof md.getUserMedia !== 'function') return;
         var origGetUserMedia = md.getUserMedia.bind(md);
