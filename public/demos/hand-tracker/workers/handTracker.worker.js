@@ -22,7 +22,7 @@ function signalProcess() {
 }
 
 function ensurePreprocessCanvas(fw, fh) {
-  const maxW = 512;
+  const maxW = 384;
   const scale = fw > maxW ? maxW / fw : 1;
   const tw = Math.max(2, Math.round(fw * scale));
   const th = Math.max(2, Math.round(fh * scale));

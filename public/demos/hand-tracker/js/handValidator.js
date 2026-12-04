@@ -6,8 +6,12 @@ const FINGER_CHAINS = [
   { name: 'pinky', indices: [17, 18, 19, 20] },
 ];
 
-function dist2D(a, b) {
-  return Math.hypot(a.x - b.x, a.y - b.y);
+function distAspect(a, b, aspect) {
+  return Math.hypot((a.x - b.x) * aspect, a.y - b.y);
+}
+
+function dist3D(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
 }
 
 function bandScore(val, minOk, idealLow, idealHigh, maxOk) {
@@ -17,15 +21,24 @@ function bandScore(val, minOk, idealLow, idealHigh, maxOk) {
   return (maxOk - val) / Math.max(maxOk - idealHigh, 1e-6);
 }
 
-function classifyFingerStates(lm, palmScale) {
-  const thumbExtended = dist2D(lm[4], lm[17]) > dist2D(lm[3], lm[17]) * 1.12;
+function classifyFingerStates(lm, aspect, screenPalmScale) {
+  const thumbExtended =
+    distAspect(lm[4], lm[17], aspect) > distAspect(lm[3], lm[17], aspect) * 1.12;
 
   const states = {
     thumb: thumbExtended,
-    index: dist2D(lm[8], lm[0]) > dist2D(lm[6], lm[0]) * 1.12 && dist2D(lm[8], lm[5]) > dist2D(lm[6], lm[5]) * 1.08,
-    middle: dist2D(lm[12], lm[0]) > dist2D(lm[10], lm[0]) * 1.12 && dist2D(lm[12], lm[9]) > dist2D(lm[10], lm[9]) * 1.08,
-    ring: dist2D(lm[16], lm[0]) > dist2D(lm[14], lm[0]) * 1.12 && dist2D(lm[16], lm[13]) > dist2D(lm[14], lm[13]) * 1.08,
-    pinky: dist2D(lm[20], lm[0]) > dist2D(lm[18], lm[0]) * 1.12 && dist2D(lm[20], lm[17]) > dist2D(lm[18], lm[17]) * 1.08,
+    index:
+      distAspect(lm[8], lm[0], aspect) > distAspect(lm[6], lm[0], aspect) * 1.12 &&
+      distAspect(lm[8], lm[5], aspect) > distAspect(lm[6], lm[5], aspect) * 1.08,
+    middle:
+      distAspect(lm[12], lm[0], aspect) > distAspect(lm[10], lm[0], aspect) * 1.12 &&
+      distAspect(lm[12], lm[9], aspect) > distAspect(lm[10], lm[9], aspect) * 1.08,
+    ring:
+      distAspect(lm[16], lm[0], aspect) > distAspect(lm[14], lm[0], aspect) * 1.12 &&
+      distAspect(lm[16], lm[13], aspect) > distAspect(lm[14], lm[13], aspect) * 1.08,
+    pinky:
+      distAspect(lm[20], lm[0], aspect) > distAspect(lm[18], lm[0], aspect) * 1.12 &&
+      distAspect(lm[20], lm[17], aspect) > distAspect(lm[18], lm[17], aspect) * 1.08,
   };
 
   let extendedCount = 0;
@@ -35,7 +48,7 @@ function classifyFingerStates(lm, palmScale) {
   if (states.ring) extendedCount++;
   if (states.pinky) extendedCount++;
 
-  const pinchDist = dist2D(lm[4], lm[8]) / Math.max(palmScale, 1e-6);
+  const pinchDist = distAspect(lm[4], lm[8], aspect) / Math.max(screenPalmScale, 1e-6);
   let gesture;
   if (pinchDist < 0.36 && extendedCount <= 3) {
     gesture = 'PINCH';
@@ -55,10 +68,10 @@ function classifyFingerStates(lm, palmScale) {
 }
 
 /**
- * Validates anatomical proportions of a 21-point MediaPipe hand candidate
- * to reject non-hand background hallucinations and extracts gesture states.
+ * Validates anatomical proportions of a 21-point hand using 3D worldLandmarks when available
+ * (or aspect-corrected 2D fallback) with hysteresis for already-tracked hands.
  */
-export function validateAndAnalyzeHand(hand) {
+export function validateAndAnalyzeHand(hand, aspect = 16 / 9, isAlreadyTracked = false) {
   const lm = hand?.landmarks;
   if (!lm || lm.length < 21) {
     return {
@@ -72,11 +85,8 @@ export function validateAndAnalyzeHand(hand) {
     };
   }
 
-  // 1. Palm scale & knuckle span
-  const palmScale = dist2D(lm[0], lm[9]);
-  const palmWidth = dist2D(lm[5], lm[17]);
-
-  if (palmScale < 0.035 || palmScale > 0.75) {
+  const screenPalmScale = distAspect(lm[0], lm[9], aspect);
+  if (screenPalmScale < 0.03 || screenPalmScale > 0.85) {
     return {
       isRealHand: false,
       realScore: 0,
@@ -88,12 +98,29 @@ export function validateAndAnalyzeHand(hand) {
     };
   }
 
-  const widthRatio = palmWidth / palmScale;
-  const scaleScore = bandScore(palmScale, 0.035, 0.07, 0.48, 0.75);
-  const aspectScore = bandScore(widthRatio, 0.2, 0.42, 1.08, 1.42);
+  const use3D = Boolean(hand.worldLandmarks && hand.worldLandmarks.length >= 21);
+  const metricLm = use3D ? hand.worldLandmarks : lm;
+  const distFn = use3D ? dist3D : (a, b) => distAspect(a, b, aspect);
+
+  const metricPalmScale = distFn(metricLm[0], metricLm[9]);
+  if (metricPalmScale <= 1e-5) {
+    return {
+      isRealHand: false,
+      realScore: 0,
+      anatomyScore: 0,
+      fingerStates: null,
+      extendedCount: 0,
+      gesture: 'INVALID',
+      reason: 'zero-palm-scale',
+    };
+  }
+
+  const palmWidth = distFn(metricLm[5], metricLm[17]);
+  const widthRatio = palmWidth / metricPalmScale;
+  const scaleScore = bandScore(screenPalmScale, 0.03, 0.06, 0.62, 0.85);
+  const aspectScore = bandScore(widthRatio, 0.14, 0.32, 1.15, 1.65);
   const palmScore = Math.min(scaleScore, aspectScore);
 
-  // 2. Five-finger phalanx proportion check
   let chainPenalty = 0;
   let validChains = 0;
   for (let f = 0; f < FINGER_CHAINS.length; f++) {
@@ -101,16 +128,18 @@ export function validateAndAnalyzeHand(hand) {
     let totalLen = 0;
     let maxSeg = 0;
     for (let j = 0; j < idx.length - 1; j++) {
-      const seg = dist2D(lm[idx[j]], lm[idx[j + 1]]);
+      const seg = distFn(metricLm[idx[j]], metricLm[idx[j + 1]]);
       totalLen += seg;
       if (seg > maxSeg) maxSeg = seg;
     }
 
-    const maxSegRatio = maxSeg / palmScale;
-    const totalLenRatio = totalLen / palmScale;
-    if (maxSegRatio > 1.3) {
+    const maxSegRatio = maxSeg / metricPalmScale;
+    const totalLenRatio = totalLen / metricPalmScale;
+    if (maxSegRatio > 1.8) {
+      chainPenalty += 1.2;
+    } else if (maxSegRatio > 1.45) {
       chainPenalty += 0.35;
-    } else if (totalLenRatio < 0.24 || totalLenRatio > 2.35) {
+    } else if (totalLenRatio < 0.2 || totalLenRatio > 2.65) {
       chainPenalty += 0.25;
     } else {
       validChains++;
@@ -122,7 +151,11 @@ export function validateAndAnalyzeHand(hand) {
   const modelScore = typeof hand.score === 'number' ? hand.score : 0.75;
   const realScore = 0.45 * modelScore + 0.55 * anatomyScore;
 
-  const isRealHand = palmScore >= 0.35 && boneScore >= 0.4 && realScore >= 0.42;
+  const minPalm = isAlreadyTracked ? 0.18 : 0.3;
+  const minBone = isAlreadyTracked ? 0.22 : 0.35;
+  const minReal = isAlreadyTracked ? 0.24 : 0.4;
+
+  const isRealHand = palmScore >= minPalm && boneScore >= minBone && realScore >= minReal;
   if (!isRealHand) {
     return {
       isRealHand: false,
@@ -131,11 +164,11 @@ export function validateAndAnalyzeHand(hand) {
       fingerStates: null,
       extendedCount: 0,
       gesture: 'REJECTED',
-      reason: palmScore < 0.35 ? 'palm-aspect' : 'finger-proportion',
+      reason: palmScore < minPalm ? 'palm-aspect' : 'finger-proportion',
     };
   }
 
-  const { fingerStates, extendedCount, gesture } = classifyFingerStates(lm, palmScale);
+  const { fingerStates, extendedCount, gesture } = classifyFingerStates(lm, aspect, screenPalmScale);
 
   return {
     isRealHand: true,

@@ -155,7 +155,7 @@ async function startCameraAndTracker() {
 
       if (msg.type === 'ready') {
         const engine = msg.delegate || 'GPU';
-        statEngineEl.textContent = `512p · ${engine}`;
+        statEngineEl.textContent = `384p · ${engine}`;
         document.documentElement.dataset.loaded = '1';
         document.documentElement.dataset.trackerReady = '1';
         document.documentElement.dataset.delegate = engine;
@@ -169,7 +169,8 @@ async function startCameraAndTracker() {
         }
         state.lastInferMs = msg.inferMs || 0;
         document.documentElement.dataset.inferMs = state.lastInferMs.toFixed(1);
-        stabilizer.updateDetections(msg.hands || [], performance.now(), state.lastInferMs);
+        const aspect = state.mediaW / Math.max(state.mediaH, 1);
+        stabilizer.updateDetections(msg.hands || [], performance.now(), state.lastInferMs, aspect);
       }
     };
 

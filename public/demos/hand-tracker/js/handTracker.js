@@ -8,7 +8,6 @@ export const SMOOTHING_PRESETS = {
   3: { label: 'Steady', minCutoff: 1.0, beta: 0.16 },
 };
 
-const HOLD_MS = 140;
 const CONFIRM_REQUIRED = 2;
 const MATCH_MAX_DIST = 0.28;
 const MAX_LEAD_SEC = 0.032;
@@ -27,9 +26,9 @@ function computeAnchor(landmarks) {
 }
 
 /**
- * Maintains up to 2 spatially matched hand slots with anatomical validation,
+ * Maintains up to 2 spatially matched hand slots with anatomical hysteresis validation,
  * 2-frame birth confirmation, One-Euro adaptive filtering, velocity lead prediction,
- * and 140ms persistence hold across motion-blur dropouts.
+ * and adaptive inter-frame hold to prevent strobe flicker.
  */
 export class HandTrackStabilizer {
   constructor(smoothingLevel = 1, predictLead = true) {
@@ -85,39 +84,43 @@ export class HandTrackStabilizer {
     }
   }
 
-  updateDetections(rawHands, nowMs, inferMs = 0) {
-    this.lastInferMs = inferMs;
-    const valid = [];
+  getEffectiveHoldMs() {
+    return Math.min(650, Math.max(360, this.lastInferMs * 2.4));
+  }
 
+  getFadeStartMs() {
+    return Math.min(400, Math.max(200, this.lastInferMs * 1.45));
+  }
+
+  updateDetections(rawHands, nowMs, inferMs = 0, aspect = 16 / 9) {
+    this.lastInferMs = inferMs;
+    const holdWindow = this.getEffectiveHoldMs();
+
+    const candidates = [];
     for (let i = 0; i < rawHands.length; i++) {
       const h = rawHands[i];
-      const analysis = validateAndAnalyzeHand(h);
-      if (!analysis.isRealHand) {
-        this.rejectedCount++;
-        continue;
-      }
-      valid.push({
+      if (!h?.landmarks || h.landmarks.length < 21) continue;
+      candidates.push({
         hand: h,
-        analysis,
         anchor: computeAnchor(h.landmarks),
       });
     }
 
-    const usedDetections = new Set();
+    const usedCandidates = new Set();
     const matchedSlots = new Set();
 
-    // Greedy nearest-neighbor matching against active or pending slots
+    // 1. Match active/pending slots first with hysteresis validation (isAlreadyTracked = true)
     for (let s = 0; s < this.slots.length; s++) {
       const slot = this.slots[s];
-      if (!slot.active || nowMs - slot.lastSeenMs > HOLD_MS * 2) continue;
+      if (!slot.active || nowMs - slot.lastSeenMs > holdWindow) continue;
 
       let bestIdx = -1;
       let bestCost = MATCH_MAX_DIST;
-      for (let d = 0; d < valid.length; d++) {
-        if (usedDetections.has(d)) continue;
-        const det = valid[d];
-        let dist = Math.hypot(det.anchor.x - slot.anchor.x, det.anchor.y - slot.anchor.y);
-        if (slot.handedness && det.hand.handedness && slot.handedness === det.hand.handedness) {
+      for (let d = 0; d < candidates.length; d++) {
+        if (usedCandidates.has(d)) continue;
+        const cand = candidates[d];
+        let dist = Math.hypot(cand.anchor.x - slot.anchor.x, cand.anchor.y - slot.anchor.y);
+        if (slot.handedness && cand.hand.handedness && slot.handedness === cand.hand.handedness) {
           dist *= 0.85;
         }
         if (dist < bestCost) {
@@ -127,15 +130,26 @@ export class HandTrackStabilizer {
       }
 
       if (bestIdx !== -1) {
-        usedDetections.add(bestIdx);
-        matchedSlots.add(s);
-        this.applyToSlot(slot, valid[bestIdx], nowMs);
+        usedCandidates.add(bestIdx);
+        const analysis = validateAndAnalyzeHand(candidates[bestIdx].hand, aspect, true);
+        if (analysis.isRealHand) {
+          matchedSlots.add(s);
+          this.applyToSlot(slot, candidates[bestIdx], analysis, nowMs);
+        } else {
+          this.rejectedCount++;
+        }
       }
     }
 
-    // Assign newly entered hands to free slots
-    for (let d = 0; d < valid.length; d++) {
-      if (usedDetections.has(d)) continue;
+    // 2. Assign remaining detections to free slots with strict birth validation
+    for (let d = 0; d < candidates.length; d++) {
+      if (usedCandidates.has(d)) continue;
+      const analysis = validateAndAnalyzeHand(candidates[d].hand, aspect, false);
+      if (!analysis.isRealHand) {
+        this.rejectedCount++;
+        continue;
+      }
+
       for (let s = 0; s < this.slots.length; s++) {
         if (matchedSlots.has(s)) continue;
         const slot = this.slots[s];
@@ -143,16 +157,16 @@ export class HandTrackStabilizer {
         slot.velocities = null;
         slot.smoother.reset();
         matchedSlots.add(s);
-        this.applyToSlot(slot, valid[d], nowMs);
+        this.applyToSlot(slot, candidates[d], analysis, nowMs);
         break;
       }
     }
   }
 
-  applyToSlot(slot, candidate, nowMs) {
-    const { hand, analysis, anchor } = candidate;
+  applyToSlot(slot, candidate, analysis, nowMs) {
+    const { hand, anchor } = candidate;
     const rawDtSec = slot.lastSeenMs > 0 ? (nowMs - slot.lastSeenMs) / 1000 : 1 / 60;
-    const dtSec = Math.min(Math.max(rawDtSec, 0.008), 0.12);
+    const dtSec = Math.min(Math.max(rawDtSec, 0.008), 0.25);
     const prevLandmarks = slot.landmarks;
 
     const filtered =
@@ -190,13 +204,17 @@ export class HandTrackStabilizer {
   }
 
   getRenderHands(nowMs) {
+    const holdMs = this.getEffectiveHoldMs();
+    const fadeStartMs = this.getFadeStartMs();
+    const fadeSpanMs = Math.max(holdMs - fadeStartMs, 1);
     const out = [];
+
     for (let i = 0; i < this.slots.length; i++) {
       const slot = this.slots[i];
       if (!slot.active || !slot.landmarks) continue;
 
       const ageMs = Math.max(0, nowMs - slot.lastSeenMs);
-      if (ageMs > HOLD_MS) {
+      if (ageMs > holdMs) {
         slot.active = false;
         slot.confirmFrames = 0;
         slot.landmarks = null;
@@ -208,12 +226,16 @@ export class HandTrackStabilizer {
         continue;
       }
 
-      const isHolding = ageMs > 48;
-      const alpha = isHolding ? Math.max(0.32, 1.0 - (ageMs / HOLD_MS) * 0.65) : 1.0;
+      const isHolding = ageMs > fadeStartMs;
+      const alpha = isHolding
+        ? Math.max(0.25, 1.0 - ((ageMs - fadeStartMs) / fadeSpanMs) * 0.75)
+        : 1.0;
 
       let renderLandmarks = slot.landmarks;
-      if (this.predictLead && !isHolding && slot.velocities) {
-        const leadSec = Math.min(Math.max((ageMs + this.lastInferMs * 0.55) / 1000, 0), MAX_LEAD_SEC);
+      if (this.predictLead && slot.velocities) {
+        const decay = Math.exp(-ageMs / 75);
+        const leadSec =
+          Math.min(Math.max((ageMs + this.lastInferMs * 0.55) / 1000, 0), MAX_LEAD_SEC) * decay;
         if (leadSec > 0.001) {
           const predicted = new Array(21);
           for (let k = 0; k < 21; k++) {
