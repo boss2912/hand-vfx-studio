@@ -228,6 +228,55 @@ const RENDERERS = {
     ctx.ellipse(cx, cy, 31 + wobble * 0.3, 25 - wobble * 0.3, Math.sin(timeSec) * 0.2, 0, Math.PI * 2);
     ctx.stroke();
   },
+
+  'hand-tracker'(ctx, w, h, _buf, _pixels, timeSec) {
+    const midX = w * 0.5;
+    // Right half: dark skeleton canvas
+    ctx.fillStyle = '#0e1116';
+    ctx.fillRect(midX, 0, w - midX, h);
+
+    // Center divider
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(midX, 0);
+    ctx.lineTo(midX, h);
+    ctx.stroke();
+
+    // Miniature glowing 5-finger skeleton on the right dark pane
+    const wx = midX + (w - midX) * 0.5;
+    const wy = h * 0.78;
+    const sway = Math.sin(timeSec * 2.2) * 3;
+    const fingers = [
+      { dx: -16, dy: -22, color: '#f6c453' },
+      { dx: -9, dy: -40, color: '#38e8ff' },
+      { dx: 0, dy: -44, color: '#39e58c' },
+      { dx: 9, dy: -39, color: '#b388ff' },
+      { dx: 16, dy: -30, color: '#ff6b9d' },
+    ];
+
+    ctx.lineWidth = 2;
+    for (let i = 0; i < fingers.length; i++) {
+      const f = fingers[i];
+      const tx = wx + f.dx + sway * 0.4;
+      const ty = wy + f.dy;
+      ctx.strokeStyle = f.color;
+      ctx.beginPath();
+      ctx.moveTo(wx, wy);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(tx, ty, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(wx, wy, 3, 0, Math.PI * 2);
+    ctx.fill();
+  },
 };
 
 /**

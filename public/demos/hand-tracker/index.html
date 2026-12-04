@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Precision Hand Tracker</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script id="studio-bridge">
+      (function () {
+        var md = navigator.mediaDevices;
+        if (!md || typeof md.getUserMedia !== 'function') return;
+        var origGetUserMedia = md.getUserMedia.bind(md);
+
+        md.getUserMedia = async function (constraints) {
+          if (!constraints || !constraints.video) {
+            return origGetUserMedia(constraints);
+          }
+          if (
+            window.parent &&
+            window.parent !== window &&
+            typeof window.parent.__acquireSharedCameraClone === 'function'
+          ) {
+            try {
+              var clonedStream = await window.parent.__acquireSharedCameraClone();
+              var meta =
+                typeof window.parent.__getSharedCameraMeta === 'function'
+                  ? window.parent.__getSharedCameraMeta()
+                  : null;
+              var track = clonedStream.getVideoTracks()[0];
+              var st = track && typeof track.getSettings === 'function' ? track.getSettings() : {};
+              var camName = (meta && meta.label) || (track && track.label) || 'default';
+              var w = st.width || (meta && meta.width) || 0;
+              var h = st.height || (meta && meta.height) || 0;
+              var fps = st.frameRate ? Math.round(st.frameRate) : (meta && meta.fps) || 0;
+              document.documentElement.setAttribute('data-active-camera', camName);
+              document.documentElement.setAttribute(
+                'data-camera-res',
+                w + 'x' + h + (fps ? '@' + fps : '')
+              );
+              document.documentElement.removeAttribute('data-camera-error');
+              return clonedStream;
+            } catch (err) {
+              var msg = err ? (err.name || 'Error') + ': ' + (err.message || '') : 'SharedCameraError';
+              document.documentElement.setAttribute('data-camera-error', msg);
+              throw err;
+            }
+          }
+          return origGetUserMedia(constraints);
+        };
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="tracker-app">
+      <header class="hud-bar">
+        <div class="pane-labels">
+          <span class="pill-tag pill-tag--accent">21-Point Hand Tracker</span>
+          <span class="pill-tag">One-Euro Filter + 160ms Hold</span>
+        </div>
+        <div class="stats-row">
+          <span class="stat-item">FOV <strong id="stat-res">--</strong></span>
+          <span class="stat-item">Hands <strong id="stat-hands">0/2</strong></span>
+          <span class="stat-item">Render <strong id="stat-fps">0 fps</strong></span>
+          <span class="stat-item">Infer <strong id="stat-infer">0.0 ms</strong></span>
+          <span class="stat-item">Conf <strong id="stat-conf">--</strong></span>
+        </div>
+      </header>
+
+      <main class="split-stage">
+        <section class="pane">
+          <canvas id="camera-canvas"></canvas>
+          <span class="pane-badge">Camera View (100% FOV)</span>
+        </section>
+        <section class="pane">
+          <canvas id="skeleton-canvas"></canvas>
+          <span class="pane-badge">Dark Skeleton Output</span>
+        </section>
+      </main>
+
+      <footer class="tuning-bar">
+        <div class="tuning-group">
+          <label class="control-item">
+            <span>Threshold</span>
+            <input id="sensitivity-slider" type="range" min="0.15" max="0.75" step="0.05" value="0.35" />
+            <span id="sensitivity-val" class="control-val">0.35</span>
+          </label>
+          <label class="control-item">
+            <span>Smoothing</span>
+            <input id="smoothing-slider" type="range" min="0" max="3" step="1" value="2" />
+            <span id="smoothing-val" class="control-val">Balanced</span>
+          </label>
+          <label class="control-item">
+            <span>Light Boost</span>
+            <input id="light-slider" type="range" min="1.0" max="1.8" step="0.05" value="1.0" />
+            <span id="light-val" class="control-val">1.00x</span>
+          </label>
+        </div>
+        <div class="tuning-actions">
+          <button id="mirror-btn" class="ctrl-btn is-active" type="button">Mirror: ON</button>
+          <button id="reset-btn" class="ctrl-btn" type="button">Reset</button>
+        </div>
+      </footer>
+    </div>
+
+    <video id="video" playsinline autoplay muted></video>
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>

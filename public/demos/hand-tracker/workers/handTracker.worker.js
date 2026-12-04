@@ -1,0 +1,231 @@
+let detector = null;
+let running = false;
+let lastTs = 0;
+
+let lightBoost = 1.0;
+let pendingOptions = null;
+
+let offCanvas = null;
+let offCtx = null;
+
+function ensurePreprocessCanvas(fw, fh) {
+  const maxW = 960;
+  const scale = fw > maxW ? maxW / fw : 1;
+  const tw = Math.max(2, Math.round(fw * scale));
+  const th = Math.max(2, Math.round(fh * scale));
+
+  if (!offCanvas || offCanvas.width !== tw || offCanvas.height !== th) {
+    offCanvas = new OffscreenCanvas(tw, th);
+    offCtx = offCanvas.getContext('2d', { alpha: false });
+  }
+  return offCtx ? { canvas: offCanvas, ctx: offCtx, tw, th } : null;
+}
+
+function extractHands(res) {
+  const hands = [];
+  if (!res?.landmarks?.length) return hands;
+
+  for (let i = 0; i < res.landmarks.length; i++) {
+    const lm = res.landmarks[i];
+    if (!lm || lm.length < 21) continue;
+
+    const category = res.handedness?.[i]?.[0];
+    const handedness = category?.categoryName ?? null;
+    const score = typeof category?.score === 'number' ? category.score : 0.85;
+
+    const points = new Array(21);
+    for (let k = 0; k < 21; k++) {
+      points[k] = {
+        x: lm[k].x,
+        y: lm[k].y,
+        z: lm[k].z ?? 0,
+      };
+    }
+
+    hands.push({
+      handedness,
+      score,
+      landmarks: points,
+    });
+  }
+  return hands;
+}
+
+async function detectFrameSource(source, fw, fh, safeTs) {
+  if (lightBoost > 1.02 && typeof OffscreenCanvas !== 'undefined') {
+    const prep = ensurePreprocessCanvas(fw, fh);
+    if (prep) {
+      const contrast = 1 + (lightBoost - 1) * 0.45;
+      prep.ctx.filter = `brightness(${lightBoost.toFixed(2)}) contrast(${contrast.toFixed(2)})`;
+      prep.ctx.drawImage(source, 0, 0, prep.tw, prep.th);
+      prep.ctx.filter = 'none';
+      return detector.detectForVideo(prep.canvas, safeTs);
+    }
+  }
+
+  try {
+    return detector.detectForVideo(source, safeTs);
+  } catch {
+    const bmp = await createImageBitmap(source, { resizeWidth: 640, resizeHeight: 360, resizeQuality: 'low' });
+    try {
+      return detector.detectForVideo(bmp, safeTs);
+    } finally {
+      bmp.close?.();
+    }
+  }
+}
+
+self.onmessage = async (ev) => {
+  const data = ev.data || {};
+  const { type } = data;
+
+  if (type === 'dispose') {
+    running = false;
+    try {
+      detector?.close?.();
+    } catch {
+      // ignore close errors during teardown
+    }
+    detector = null;
+    return;
+  }
+
+  if (type === 'config') {
+    if (typeof data.lightBoost === 'number') {
+      lightBoost = Math.min(2.0, Math.max(1.0, data.lightBoost));
+    }
+    const nextOpts = {};
+    let hasDetOpts = false;
+    if (typeof data.minDet === 'number') {
+      nextOpts.minHandDetectionConfidence = data.minDet;
+      hasDetOpts = true;
+    }
+    if (typeof data.minPres === 'number') {
+      nextOpts.minHandPresenceConfidence = data.minPres;
+      hasDetOpts = true;
+    }
+    if (typeof data.minTrk === 'number') {
+      nextOpts.minTrackingConfidence = data.minTrk;
+      hasDetOpts = true;
+    }
+    if (hasDetOpts) {
+      pendingOptions = nextOpts;
+    }
+    return;
+  }
+
+  if (type === 'frame' && detector && running && data.bitmap) {
+    const bmp = data.bitmap;
+    try {
+      const safeTs = Math.max(data.tsMs || performance.now(), lastTs + 1);
+      lastTs = safeTs;
+      if (pendingOptions) {
+        const optsToApply = pendingOptions;
+        pendingOptions = null;
+        try {
+          await detector.setOptions(optsToApply);
+        } catch {
+          // ignore unsupported dynamic option
+        }
+      }
+      const t0 = performance.now();
+      const fw = bmp.width || 0;
+      const fh = bmp.height || 0;
+      const res = await detectFrameSource(bmp, fw, fh, safeTs);
+      const inferMs = performance.now() - t0;
+      postMessage({
+        type: 'hands',
+        hands: extractHands(res),
+        nowMs: safeTs,
+        inferMs,
+        fw,
+        fh,
+      });
+    } finally {
+      bmp.close?.();
+    }
+    return;
+  }
+
+  if (type !== 'init') return;
+
+  const options = data.options || {};
+  const readable = data.readable || null;
+  if (typeof options.lightBoost === 'number') {
+    lightBoost = options.lightBoost;
+  }
+
+  const WASM_BASE = self.location.origin + '/mediapipe/wasm';
+  const MODEL_PATH = self.location.origin + '/mediapipe/models/hand_landmarker.task';
+  self.importScripts(self.location.origin + '/mediapipe/wasm/vision_bundle.js');
+  const { FilesetResolver, HandLandmarker } = self.mediapipeVision;
+
+  const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
+  const baseConfig = {
+    runningMode: 'VIDEO',
+    numHands: Math.min(options.numHands ?? 2, 2),
+    minHandDetectionConfidence: options.minDet ?? 0.35,
+    minHandPresenceConfidence: options.minPres ?? 0.35,
+    minTrackingConfidence: options.minTrk ?? 0.30,
+  };
+
+  try {
+    detector = await HandLandmarker.createFromOptions(vision, {
+      baseOptions: { modelAssetPath: MODEL_PATH, delegate: 'GPU' },
+      ...baseConfig,
+    });
+  } catch {
+    detector = await HandLandmarker.createFromOptions(vision, {
+      baseOptions: { modelAssetPath: MODEL_PATH, delegate: 'CPU' },
+      ...baseConfig,
+    });
+  }
+
+  running = true;
+  postMessage({ type: 'ready' });
+
+  if (!readable) return;
+
+  const MIN_DT_MS = 15;
+  const reader = readable.getReader();
+
+  for (;;) {
+    const { value: frame, done } = await reader.read();
+    if (done || !running) break;
+
+    try {
+      const rawTs =
+        typeof frame.timestamp === 'number' ? Math.max(0, frame.timestamp / 1000) : performance.now();
+      if (rawTs - lastTs < MIN_DT_MS) continue;
+      const safeTs = Math.max(rawTs, lastTs + 1);
+      lastTs = safeTs;
+
+      if (pendingOptions) {
+        const optsToApply = pendingOptions;
+        pendingOptions = null;
+        try {
+          await detector.setOptions(optsToApply);
+        } catch {
+          // ignore unsupported dynamic option
+        }
+      }
+
+      const fw = frame.displayWidth || frame.codedWidth || 0;
+      const fh = frame.displayHeight || frame.codedHeight || 0;
+      const t0 = performance.now();
+      const res = await detectFrameSource(frame, fw, fh, safeTs);
+      const inferMs = performance.now() - t0;
+
+      postMessage({
+        type: 'hands',
+        hands: extractHands(res),
+        nowMs: safeTs,
+        inferMs,
+        fw,
+        fh,
+      });
+    } finally {
+      frame.close();
+    }
+  }
+};
