@@ -198,12 +198,31 @@ export class CameraService {
           this.devices.find((d) => d.deviceId && d.deviceId === (st.deviceId || chosen?.deviceId)) ||
           chosen;
 
+        if (this.videoEl) {
+          this.videoEl.srcObject = stream;
+          await Promise.race([
+            this.videoEl.play().catch(() => {}),
+            sleep(1200),
+          ]);
+
+          const deadline = Date.now() + 1200;
+          while (this.videoEl.videoWidth === 0 && Date.now() < deadline) {
+            await sleep(60);
+          }
+
+          if (this.videoEl.videoWidth === 0) {
+            stream.getTracks().forEach((t) => t.stop());
+            this.videoEl.srcObject = null;
+            throw new Error('CameraStalledNoFrames');
+          }
+        }
+
         this.masterStream = stream;
         this.activeDeviceId = st.deviceId || chosen?.deviceId || null;
         this.meta = {
           label: matchedCam?.label || track?.label || 'default',
-          width: st.width || 0,
-          height: st.height || 0,
+          width: (this.videoEl && this.videoEl.videoWidth) || st.width || 0,
+          height: (this.videoEl && this.videoEl.videoHeight) || st.height || 0,
           fps: st.frameRate ? Math.round(st.frameRate) : 0,
           error: null,
         };
@@ -215,15 +234,6 @@ export class CameraService {
               this.notifyChange();
             }
           });
-        }
-
-        if (this.videoEl) {
-          this.videoEl.srcObject = stream;
-          await this.videoEl.play().catch(() => {});
-          if (this.videoEl.videoWidth > 0) {
-            this.meta.width = this.videoEl.videoWidth;
-            this.meta.height = this.videoEl.videoHeight;
-          }
         }
 
         this.notifyChange();

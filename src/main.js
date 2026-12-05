@@ -25,10 +25,33 @@ const handBridgeService = new HandBridgeService({
   stageFrameEl: document.getElementById('stage-frame'),
 });
 
+let trackerPopup = null;
+
+function stopTrackerPopupTracks() {
+  try {
+    if (!trackerPopup || trackerPopup.closed) return;
+    const videos = trackerPopup.document?.querySelectorAll?.('video') || [];
+    for (let i = 0; i < videos.length; i++) {
+      const src = videos[i].srcObject;
+      if (src && typeof src.getTracks === 'function') {
+        src.getTracks().forEach((t) => t.stop());
+        videos[i].srcObject = null;
+      }
+    }
+  } catch {
+    // ignore closed or cross-window access race
+  }
+}
+
 const openTrackerBtn = document.getElementById('open-tracker-btn');
 if (openTrackerBtn) {
   openTrackerBtn.addEventListener('click', () => {
-    window.open('/demos/hand-tracker/index.html', 'hand_vfx_tracker_screen', 'width=1280,height=760');
+    trackerPopup = window.open(
+      '/demos/hand-tracker/index.html',
+      'hand_vfx_tracker_screen',
+      'width=1280,height=760'
+    );
+    trackerPopup?.focus?.();
   });
 }
 
@@ -40,8 +63,20 @@ if (handCursorBtn) {
 }
 
 const cameraService = new CameraService(document.getElementById('shared-webcam'), {
-  onBeforeRelease: () => stageController.stopOutgoingClones(),
-  onActiveStreamChanged: () => stageController.reloadActiveDemo(),
+  onBeforeRelease: () => {
+    stageController.stopOutgoingClones();
+    stopTrackerPopupTracks();
+  },
+  onActiveStreamChanged: () => {
+    stageController.reloadActiveDemo();
+    try {
+      if (trackerPopup && !trackerPopup.closed) {
+        trackerPopup.location.reload();
+      }
+    } catch {
+      // ignore closed popup race
+    }
+  },
 });
 
 new ThemePicker({

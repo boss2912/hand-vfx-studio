@@ -313,7 +313,10 @@ async function startCameraAndTracker() {
       audio: false,
     });
     videoEl.srcObject = stream;
-    await videoEl.play().catch(() => {});
+    await Promise.race([
+      videoEl.play().catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
 
     if (videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
       state.mediaW = videoEl.videoWidth;
@@ -411,15 +414,24 @@ async function startCameraAndTracker() {
       useRgbFilter: state.useRgbFilter,
     };
 
+    let processorReadable = null;
     if ('MediaStreamTrackProcessor' in window && track) {
-      const processor = new MediaStreamTrackProcessor({ track });
+      try {
+        const processor = new MediaStreamTrackProcessor({ track });
+        processorReadable = processor.readable;
+      } catch {
+        processorReadable = null;
+      }
+    }
+
+    if (processorReadable) {
       worker.postMessage(
         {
           type: 'init',
-          readable: processor.readable,
+          readable: processorReadable,
           options: initialOpts,
         },
-        [processor.readable]
+        [processorReadable]
       );
     } else {
       worker.postMessage({ type: 'init', options: initialOpts });
@@ -500,6 +512,15 @@ function renderLoop(nowMs) {
 
 window.addEventListener('beforeunload', () => {
   releaseSyncedFrame();
+  try {
+    const src = videoEl.srcObject;
+    if (src && typeof src.getTracks === 'function') {
+      src.getTracks().forEach((t) => t.stop());
+      videoEl.srcObject = null;
+    }
+  } catch {
+    // ignore track cleanup error
+  }
   try {
     bridgeChannel?.close?.();
   } catch {

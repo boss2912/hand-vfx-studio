@@ -42,16 +42,22 @@
           if (!constraints || !constraints.video) {
             return origGetUserMedia(constraints);
           }
-          if (
+          var hostWin =
             window.parent &&
             window.parent !== window &&
             typeof window.parent.__acquireSharedCameraClone === 'function'
-          ) {
+              ? window.parent
+              : window.opener &&
+                  !window.opener.closed &&
+                  typeof window.opener.__acquireSharedCameraClone === 'function'
+                ? window.opener
+                : null;
+          if (hostWin) {
             try {
-              var clonedStream = await window.parent.__acquireSharedCameraClone();
+              var clonedStream = await hostWin.__acquireSharedCameraClone();
               var meta =
-                typeof window.parent.__getSharedCameraMeta === 'function'
-                  ? window.parent.__getSharedCameraMeta()
+                typeof hostWin.__getSharedCameraMeta === 'function'
+                  ? hostWin.__getSharedCameraMeta()
                   : null;
               var track = clonedStream.getVideoTracks()[0];
               var st = track && typeof track.getSettings === 'function' ? track.getSettings() : {};
