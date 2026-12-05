@@ -4,8 +4,8 @@ import { renderCameraPane, renderSkeletonPane } from './handRenderer.js';
 const videoEl = document.getElementById('video');
 const cameraCanvas = document.getElementById('camera-canvas');
 const skeletonCanvas = document.getElementById('skeleton-canvas');
-const cameraCtx = cameraCanvas.getContext('2d', { alpha: false, desynchronized: true });
-const skeletonCtx = skeletonCanvas.getContext('2d', { alpha: false, desynchronized: true });
+const cameraCtx = cameraCanvas.getContext('2d', { alpha: false });
+const skeletonCtx = skeletonCanvas.getContext('2d', { alpha: false });
 
 const statEngineEl = document.getElementById('stat-engine');
 const statResEl = document.getElementById('stat-res');
