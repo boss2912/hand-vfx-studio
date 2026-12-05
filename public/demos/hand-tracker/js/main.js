@@ -259,6 +259,8 @@ async function startCameraAndTracker() {
 
   const gpuRenderer = probeGpuRenderer();
   shortGpuName = shortenGpuName(gpuRenderer);
+  const isDiscreteGpu = /RTX|GTX|Radeon\s*RX/i.test(gpuRenderer);
+  const targetMaxWidth = isDiscreteGpu ? 384 : 320;
   document.documentElement.dataset.gpuRenderer = gpuRenderer;
 
   try {
@@ -281,9 +283,10 @@ async function startCameraAndTracker() {
 
       if (msg.type === 'ready') {
         const engine = msg.delegate || 'GPU';
+        const resTag = `${msg.maxWidth || targetMaxWidth}p`;
         state.delegate = engine;
         statEngineEl.textContent =
-          engine === 'CPU' ? '256p · CPU (XNNPACK)' : `256p · GPU (${shortGpuName})`;
+          engine === 'CPU' ? `${resTag} · CPU (XNNPACK)` : `${resTag} · GPU (${shortGpuName})`;
         document.documentElement.dataset.loaded = '1';
         document.documentElement.dataset.trackerReady = '1';
         document.documentElement.dataset.delegate = engine;
@@ -321,6 +324,7 @@ async function startCameraAndTracker() {
     const [track] = stream.getVideoTracks();
     const initialOpts = {
       delegate: state.delegate,
+      maxWidth: targetMaxWidth,
       numHands: state.maxHands,
       minDet: state.threshold,
       minPres: state.threshold,

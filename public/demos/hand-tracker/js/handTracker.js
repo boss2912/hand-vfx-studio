@@ -75,6 +75,8 @@ export class HandTrackStabilizer {
       reversalDamp: 1,
       anchor: { x: 0, y: 0 },
       handedness: null,
+      pendingHandedness: null,
+      pendingHandednessFrames: 0,
       score: 0,
       realScore: 0,
       layers: null,
@@ -116,6 +118,9 @@ export class HandTrackStabilizer {
       this.slots[i].confirmFrames = 0;
       this.slots[i].orphaned = false;
       this.slots[i].reversalDamp = 1;
+      this.slots[i].handedness = null;
+      this.slots[i].pendingHandedness = null;
+      this.slots[i].pendingHandednessFrames = 0;
       this.slots[i].landmarks = null;
       this.slots[i].velocities = null;
       this.slots[i].layers = null;
@@ -126,11 +131,11 @@ export class HandTrackStabilizer {
   }
 
   getEffectiveHoldMs() {
-    return Math.min(650, Math.max(360, this.lastInferMs * 2.4));
+    return Math.min(750, Math.max(420, this.lastInferMs * 3.0));
   }
 
   getFadeStartMs() {
-    return Math.min(400, Math.max(200, this.lastInferMs * 1.45));
+    return Math.min(480, Math.max(280, this.lastInferMs * 2.0));
   }
 
   updateDetections(rawHands, nowMs, inferMs = 0, aspect = 16 / 9) {
@@ -243,6 +248,9 @@ export class HandTrackStabilizer {
         slot.confirmFrames = 0;
         slot.orphaned = false;
         slot.reversalDamp = 1;
+        slot.handedness = null;
+        slot.pendingHandedness = null;
+        slot.pendingHandednessFrames = 0;
         slot.velocities = null;
         slot.gestureLatch.reset();
         matchedSlots.add(s);
@@ -261,6 +269,9 @@ export class HandTrackStabilizer {
           slot.active = false;
           slot.confirmFrames = 0;
           slot.orphaned = false;
+          slot.handedness = null;
+          slot.pendingHandedness = null;
+          slot.pendingHandednessFrames = 0;
           slot.landmarks = null;
           slot.velocities = null;
           slot.gestureLatch.reset();
@@ -335,12 +346,34 @@ export class HandTrackStabilizer {
 
     const latchedGesture = slot.gestureLatch.update(analysis.gesture, nowMs);
 
+    if (!slot.active || !slot.handedness) {
+      slot.handedness = hand.handedness;
+      slot.pendingHandedness = null;
+      slot.pendingHandednessFrames = 0;
+    } else if (hand.handedness && hand.handedness !== slot.handedness) {
+      if (hand.score >= 0.75) {
+        if (slot.pendingHandedness === hand.handedness) {
+          slot.pendingHandednessFrames++;
+        } else {
+          slot.pendingHandedness = hand.handedness;
+          slot.pendingHandednessFrames = 1;
+        }
+        if (slot.pendingHandednessFrames >= 4) {
+          slot.handedness = hand.handedness;
+          slot.pendingHandedness = null;
+          slot.pendingHandednessFrames = 0;
+        }
+      }
+    } else {
+      slot.pendingHandedness = null;
+      slot.pendingHandednessFrames = 0;
+    }
+
     slot.confirmFrames = slot.active ? slot.confirmFrames + 1 : 1;
     slot.active = true;
     slot.orphaned = false;
     slot.lastSeenMs = nowMs;
     slot.anchor = anchor;
-    slot.handedness = hand.handedness;
     slot.score = hand.score;
     slot.realScore = analysis.realScore;
     slot.layers = analysis.layers;
@@ -368,6 +401,9 @@ export class HandTrackStabilizer {
         slot.active = false;
         slot.confirmFrames = 0;
         slot.orphaned = false;
+        slot.handedness = null;
+        slot.pendingHandedness = null;
+        slot.pendingHandednessFrames = 0;
         slot.landmarks = null;
         slot.velocities = null;
         slot.gestureLatch.reset();

@@ -45,6 +45,7 @@ async function createHandDetector(preferredDelegate, configOpts) {
 
 let lightBoost = 1.0;
 let useRgbFilter = true;
+let inputMaxWidth = 320;
 let pendingOptions = null;
 let appliedDetOpts = null;
 let lastNormalInferMs = 0;
@@ -79,8 +80,7 @@ function signalProcess() {
 }
 
 function ensurePreprocessCanvas(fw, fh) {
-  const maxW = 256;
-  const scale = fw > maxW ? maxW / fw : 1;
+  const scale = fw > inputMaxWidth ? inputMaxWidth / fw : 1;
   const tw = Math.max(2, Math.round(fw * scale));
   const th = Math.max(2, Math.round(fh * scale));
 
@@ -285,7 +285,12 @@ async function detectFrameSource(source, fw, fh, safeTs) {
   try {
     return { res: detector.detectForVideo(source, safeTs), prepCanvas: null };
   } catch {
-    const bmp = await createImageBitmap(source, { resizeWidth: 256, resizeHeight: 144, resizeQuality: 'low' });
+    const fallbackH = Math.max(2, Math.round((inputMaxWidth * 9) / 16));
+    const bmp = await createImageBitmap(source, {
+      resizeWidth: inputMaxWidth,
+      resizeHeight: fallbackH,
+      resizeQuality: 'low',
+    });
     try {
       return { res: detector.detectForVideo(bmp, safeTs), prepCanvas: null };
     } finally {
@@ -456,7 +461,7 @@ self.onmessage = async (ev) => {
       minTrackingConfidence: 0.2,
     });
     recreating = false;
-    postMessage({ type: 'ready', delegate: activeDelegate });
+    postMessage({ type: 'ready', delegate: activeDelegate, maxWidth: inputMaxWidth });
     signalProcess();
     return;
   }
@@ -562,6 +567,9 @@ self.onmessage = async (ev) => {
   if (typeof options.useRgbFilter === 'boolean') {
     useRgbFilter = options.useRgbFilter;
   }
+  if (typeof options.maxWidth === 'number') {
+    inputMaxWidth = Math.min(480, Math.max(256, Math.round(options.maxWidth)));
+  }
 
   const WASM_BASE = self.location.origin + '/mediapipe/wasm';
   self.importScripts(self.location.origin + '/mediapipe/wasm/vision_bundle.js');
@@ -585,7 +593,7 @@ self.onmessage = async (ev) => {
     minTrackingConfidence: baseConfig.minTrackingConfidence,
   };
   running = true;
-  postMessage({ type: 'ready', delegate: activeDelegate });
+  postMessage({ type: 'ready', delegate: activeDelegate, maxWidth: inputMaxWidth });
 
   if (!readable) return;
 
