@@ -13,11 +13,21 @@
 
 let detector = null;
 let running = false;
+let paused = false;
 let activeDelegate = 'GPU';
 let lastTs = 0;
 
 let lightBoost = 1.0;
+let useRgbFilter = true;
 let pendingOptions = null;
+let appliedDetOpts = null;
+let lastNormalInferMs = 0;
+let ignoreNextInferSpike = false;
+
+let rgbCache = [];
+let lastRgbSampleMs = 0;
+let lastDetectedCount = 0;
+const RGB_SAMPLE_INTERVAL_MS = 180;
 
 let offCanvas = null;
 let offCtx = null;
@@ -43,7 +53,7 @@ function signalProcess() {
 }
 
 function ensurePreprocessCanvas(fw, fh) {
-  const maxW = 320;
+  const maxW = 256;
   const scale = fw > maxW ? maxW / fw : 1;
   const tw = Math.max(2, Math.round(fw * scale));
   const th = Math.max(2, Math.round(fh * scale));
@@ -167,11 +177,26 @@ function analyzeHandRgb(sourceCanvas, lm) {
   };
 }
 
-function extractHands(res, prepCanvas) {
+function extractHands(res, prepCanvas, nowMs) {
   const hands = [];
-  if (!res?.landmarks?.length) return hands;
+  const count = res?.landmarks?.length || 0;
+  if (!count) {
+    rgbCache = [];
+    lastDetectedCount = 0;
+    return hands;
+  }
 
-  for (let i = 0; i < res.landmarks.length; i++) {
+  const shouldSampleRgb =
+    useRgbFilter &&
+    Boolean(prepCanvas) &&
+    (nowMs - lastRgbSampleMs >= RGB_SAMPLE_INTERVAL_MS || count !== lastDetectedCount);
+
+  if (count !== lastDetectedCount) {
+    rgbCache = new Array(count);
+  }
+
+  let sampledThisFrame = false;
+  for (let i = 0; i < count; i++) {
     const lm = res.landmarks[i];
     if (!lm || lm.length < 21) continue;
 
@@ -189,7 +214,14 @@ function extractHands(res, prepCanvas) {
     }
 
     const world = res.worldLandmarks?.[i];
-    const rgbMetrics = prepCanvas ? analyzeHandRgb(prepCanvas, points) : null;
+    let rgbMetrics = null;
+    if (useRgbFilter && prepCanvas) {
+      if (shouldSampleRgb || !rgbCache[i]) {
+        rgbCache[i] = analyzeHandRgb(prepCanvas, points);
+        sampledThisFrame = true;
+      }
+      rgbMetrics = rgbCache[i] || null;
+    }
 
     hands.push({
       handedness,
@@ -199,6 +231,11 @@ function extractHands(res, prepCanvas) {
       rgbMetrics,
     });
   }
+
+  if (sampledThisFrame) {
+    lastRgbSampleMs = nowMs;
+  }
+  lastDetectedCount = count;
   return hands;
 }
 
@@ -222,7 +259,7 @@ async function detectFrameSource(source, fw, fh, safeTs) {
   try {
     return { res: detector.detectForVideo(source, safeTs), prepCanvas: null };
   } catch {
-    const bmp = await createImageBitmap(source, { resizeWidth: 320, resizeHeight: 180, resizeQuality: 'low' });
+    const bmp = await createImageBitmap(source, { resizeWidth: 256, resizeHeight: 144, resizeQuality: 'low' });
     try {
       return { res: detector.detectForVideo(bmp, safeTs), prepCanvas: null };
     } finally {
@@ -248,6 +285,11 @@ async function readLoop(reader) {
       break;
     }
 
+    if (paused) {
+      frame.close();
+      continue;
+    }
+
     if (latestFrame) {
       latestFrame.close();
     }
@@ -258,7 +300,7 @@ async function readLoop(reader) {
 
 async function processLoop() {
   while (running) {
-    if (!latestFrame) {
+    if (!latestFrame || paused) {
       await new Promise((resolve) => {
         wakeProcess = resolve;
       });
@@ -274,6 +316,8 @@ async function processLoop() {
         pendingOptions = null;
         try {
           await detector.setOptions(optsToApply);
+          appliedDetOpts = Object.assign(appliedDetOpts || {}, optsToApply);
+          ignoreNextInferSpike = true;
         } catch {
           // ignore unsupported dynamic option
         }
@@ -288,8 +332,15 @@ async function processLoop() {
       const fh = frame.displayHeight || frame.codedHeight || 0;
       const t0 = performance.now();
       const { res, prepCanvas } = await detectFrameSource(frame, fw, fh, safeTs);
-      const hands = extractHands(res, prepCanvas);
-      const inferMs = performance.now() - t0;
+      const hands = extractHands(res, prepCanvas, t0);
+      const rawInferMs = performance.now() - t0;
+      let inferMs = rawInferMs;
+      if (ignoreNextInferSpike) {
+        ignoreNextInferSpike = false;
+        inferMs = lastNormalInferMs || Math.min(rawInferMs, 45);
+      } else {
+        lastNormalInferMs = rawInferMs;
+      }
 
       postMessage({
         type: 'hands',
@@ -331,32 +382,67 @@ self.onmessage = async (ev) => {
     return;
   }
 
+  if (type === 'pause') {
+    paused = Boolean(data.paused);
+    if (paused && latestFrame) {
+      latestFrame.close();
+      latestFrame = null;
+    }
+    if (!paused) {
+      signalProcess();
+    }
+    return;
+  }
+
   if (type === 'config') {
     if (typeof data.lightBoost === 'number') {
       lightBoost = Math.min(2.0, Math.max(1.0, data.lightBoost));
     }
+    if (typeof data.useRgbFilter === 'boolean') {
+      useRgbFilter = data.useRgbFilter;
+      if (!useRgbFilter) {
+        rgbCache = [];
+      }
+    }
     const nextOpts = {};
     let hasDetOpts = false;
+    if (typeof data.numHands === 'number') {
+      const nextNumHands = Math.min(Math.max(Math.round(data.numHands), 1), 2);
+      if (!appliedDetOpts || appliedDetOpts.numHands !== nextNumHands) {
+        nextOpts.numHands = nextNumHands;
+        hasDetOpts = true;
+      }
+    }
     if (typeof data.minDet === 'number') {
-      nextOpts.minHandDetectionConfidence = data.minDet;
-      hasDetOpts = true;
+      if (!appliedDetOpts || appliedDetOpts.minHandDetectionConfidence !== data.minDet) {
+        nextOpts.minHandDetectionConfidence = data.minDet;
+        hasDetOpts = true;
+      }
     }
     if (typeof data.minPres === 'number') {
-      nextOpts.minHandPresenceConfidence = data.minPres;
-      hasDetOpts = true;
+      if (!appliedDetOpts || appliedDetOpts.minHandPresenceConfidence !== data.minPres) {
+        nextOpts.minHandPresenceConfidence = data.minPres;
+        hasDetOpts = true;
+      }
     }
     if (typeof data.minTrk === 'number') {
-      nextOpts.minTrackingConfidence = data.minTrk;
-      hasDetOpts = true;
+      if (!appliedDetOpts || appliedDetOpts.minTrackingConfidence !== data.minTrk) {
+        nextOpts.minTrackingConfidence = data.minTrk;
+        hasDetOpts = true;
+      }
     }
     if (hasDetOpts) {
-      pendingOptions = nextOpts;
+      pendingOptions = Object.assign(pendingOptions || {}, nextOpts);
     }
     return;
   }
 
   if (type === 'frame' && detector && running && data.bitmap) {
     const bmp = data.bitmap;
+    if (paused) {
+      bmp.close?.();
+      return;
+    }
     try {
       const safeTs = Math.max(data.tsMs || performance.now(), lastTs + 1);
       lastTs = safeTs;
@@ -365,6 +451,8 @@ self.onmessage = async (ev) => {
         pendingOptions = null;
         try {
           await detector.setOptions(optsToApply);
+          appliedDetOpts = Object.assign(appliedDetOpts || {}, optsToApply);
+          ignoreNextInferSpike = true;
         } catch {
           // ignore unsupported dynamic option
         }
@@ -373,8 +461,15 @@ self.onmessage = async (ev) => {
       const fw = bmp.width || 0;
       const fh = bmp.height || 0;
       const { res, prepCanvas } = await detectFrameSource(bmp, fw, fh, safeTs);
-      const hands = extractHands(res, prepCanvas);
-      const inferMs = performance.now() - t0;
+      const hands = extractHands(res, prepCanvas, t0);
+      const rawInferMs = performance.now() - t0;
+      let inferMs = rawInferMs;
+      if (ignoreNextInferSpike) {
+        ignoreNextInferSpike = false;
+        inferMs = lastNormalInferMs || Math.min(rawInferMs, 45);
+      } else {
+        lastNormalInferMs = rawInferMs;
+      }
       postMessage({
         type: 'hands',
         hands,
@@ -395,6 +490,9 @@ self.onmessage = async (ev) => {
   const readable = data.readable || null;
   if (typeof options.lightBoost === 'number') {
     lightBoost = options.lightBoost;
+  }
+  if (typeof options.useRgbFilter === 'boolean') {
+    useRgbFilter = options.useRgbFilter;
   }
 
   const WASM_BASE = self.location.origin + '/mediapipe/wasm';
@@ -425,6 +523,12 @@ self.onmessage = async (ev) => {
     activeDelegate = 'CPU';
   }
 
+  appliedDetOpts = {
+    numHands: baseConfig.numHands,
+    minHandDetectionConfidence: baseConfig.minHandDetectionConfidence,
+    minHandPresenceConfidence: baseConfig.minHandPresenceConfidence,
+    minTrackingConfidence: baseConfig.minTrackingConfidence,
+  };
   running = true;
   postMessage({ type: 'ready', delegate: activeDelegate });
 

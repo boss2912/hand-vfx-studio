@@ -152,7 +152,7 @@ export function validateAndAnalyzeHand(hand, aspect = 16 / 9, options = {}) {
 
   // L3: Palm geometry + 3D triangle coherence
   const screenPalmScale = distAspect(lm[0], lm[9], aspect);
-  if (screenPalmScale < 0.03 || screenPalmScale > 0.85) {
+  if (screenPalmScale < 0.05 || screenPalmScale > 0.85) {
     return {
       isRealHand: false,
       realScore: 0,
@@ -185,7 +185,7 @@ export function validateAndAnalyzeHand(hand, aspect = 16 / 9, options = {}) {
 
   const palmWidth = distFn(metricLm[5], metricLm[17]);
   const widthRatio = palmWidth / metricPalmScale;
-  const scaleScore = bandScore(screenPalmScale, 0.03, 0.06, 0.62, 0.85);
+  const scaleScore = bandScore(screenPalmScale, 0.05, 0.08, 0.62, 0.85);
   const aspectScore = bandScore(widthRatio, 0.14, 0.32, 1.15, 1.65);
   const triCoherence = computePalmTriangleCoherence(metricLm, distFn, use3D);
   const palmScore = Math.min(scaleScore, aspectScore) * (0.7 + 0.3 * triCoherence);

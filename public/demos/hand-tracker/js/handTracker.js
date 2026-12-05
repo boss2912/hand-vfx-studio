@@ -3,14 +3,15 @@ import { validateAndAnalyzeHand } from './handValidator.js';
 
 export const SMOOTHING_PRESETS = {
   0: { label: 'Raw', minCutoff: 999, beta: 0 },
-  1: { label: 'Snap', minCutoff: 5.5, beta: 1.2 },
-  2: { label: 'Balanced', minCutoff: 2.8, beta: 0.55 },
-  3: { label: 'Steady', minCutoff: 1.2, beta: 0.2 },
+  1: { label: 'Snap', minCutoff: 8.0, beta: 3.5 },
+  2: { label: 'Balanced', minCutoff: 3.5, beta: 1.2 },
+  3: { label: 'Steady', minCutoff: 1.5, beta: 0.35 },
 };
 
 const CONFIRM_REQUIRED = 1;
-const MATCH_MAX_DIST = 0.28;
-const MAX_LEAD_SEC = 0.045;
+const MATCH_MAX_DIST = 0.55;
+const SINGLE_HAND_MATCH_DIST = 0.8;
+const ORPHAN_HOLD_MS = 95;
 
 function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -28,9 +29,9 @@ function computeAnchor(landmarks) {
 function computeTemporalScore(prevAnchor, nextAnchor) {
   if (!prevAnchor || !nextAnchor) return 1.0;
   const jump = Math.hypot(nextAnchor.x - prevAnchor.x, nextAnchor.y - prevAnchor.y);
-  if (jump <= 0.18) return 1.0;
-  if (jump >= 0.48) return 0.15;
-  return 1.0 - ((jump - 0.18) / 0.3) * 0.8;
+  if (jump <= 0.45) return 1.0;
+  if (jump >= 0.8) return 0.25;
+  return 1.0 - ((jump - 0.45) / 0.35) * 0.75;
 }
 
 /**
@@ -51,6 +52,7 @@ export class HandTrackStabilizer {
       active: false,
       confirmFrames: 0,
       lastSeenMs: 0,
+      orphaned: false,
       anchor: { x: 0, y: 0 },
       handedness: null,
       score: 0,
@@ -91,6 +93,7 @@ export class HandTrackStabilizer {
     for (let i = 0; i < this.slots.length; i++) {
       this.slots[i].active = false;
       this.slots[i].confirmFrames = 0;
+      this.slots[i].orphaned = false;
       this.slots[i].landmarks = null;
       this.slots[i].velocities = null;
       this.slots[i].layers = null;
@@ -123,6 +126,15 @@ export class HandTrackStabilizer {
 
     const usedCandidates = new Set();
     const matchedSlots = new Set();
+    let activeSlotCount = 0;
+    for (let s = 0; s < this.slots.length; s++) {
+      const slot = this.slots[s];
+      if (slot.active && nowMs - slot.lastSeenMs <= holdWindow) {
+        activeSlotCount++;
+      }
+    }
+    const maxMatchDist =
+      candidates.length === 1 && activeSlotCount === 1 ? SINGLE_HAND_MATCH_DIST : MATCH_MAX_DIST;
 
     // 1. Match active/pending slots first with hysteresis + L5 temporal continuity
     for (let s = 0; s < this.slots.length; s++) {
@@ -130,7 +142,7 @@ export class HandTrackStabilizer {
       if (!slot.active || nowMs - slot.lastSeenMs > holdWindow) continue;
 
       let bestIdx = -1;
-      let bestCost = MATCH_MAX_DIST;
+      let bestCost = maxMatchDist;
       for (let d = 0; d < candidates.length; d++) {
         if (usedCandidates.has(d)) continue;
         const cand = candidates[d];
@@ -154,6 +166,7 @@ export class HandTrackStabilizer {
         });
         if (analysis.isRealHand) {
           matchedSlots.add(s);
+          slot.orphaned = false;
           this.applyToSlot(slot, candidates[bestIdx], analysis, nowMs);
         } else {
           this.rejectedCount++;
@@ -162,6 +175,7 @@ export class HandTrackStabilizer {
     }
 
     // 2. Assign remaining detections to free slots with strict birth validation
+    let spawnedNewSlot = false;
     for (let d = 0; d < candidates.length; d++) {
       if (usedCandidates.has(d)) continue;
       const analysis = validateAndAnalyzeHand(candidates[d].hand, aspect, {
@@ -178,11 +192,30 @@ export class HandTrackStabilizer {
         if (matchedSlots.has(s)) continue;
         const slot = this.slots[s];
         slot.confirmFrames = 0;
+        slot.orphaned = false;
         slot.velocities = null;
         slot.smoother.reset();
         matchedSlots.add(s);
+        spawnedNewSlot = true;
         this.applyToSlot(slot, candidates[d], analysis, nowMs);
         break;
+      }
+    }
+
+    // 3. Fast-expire unmatched slots when fewer hands are detected or another slot spawned
+    if (candidates.length > 0 || spawnedNewSlot) {
+      for (let s = 0; s < this.slots.length; s++) {
+        const slot = this.slots[s];
+        if (!slot.active || matchedSlots.has(s)) continue;
+        if (spawnedNewSlot) {
+          slot.active = false;
+          slot.confirmFrames = 0;
+          slot.orphaned = false;
+          slot.landmarks = null;
+          slot.velocities = null;
+        } else if (candidates.length < activeSlotCount) {
+          slot.orphaned = true;
+        }
       }
     }
   }
@@ -202,9 +235,16 @@ export class HandTrackStabilizer {
         const instVx = (filtered[i].x - prevLandmarks[i].x) / dtSec;
         const instVy = (filtered[i].y - prevLandmarks[i].y) / dtSec;
         const prevV = slot.velocities?.[i];
-        velocities[i] = prevV
-          ? { vx: 0.65 * instVx + 0.35 * prevV.vx, vy: 0.65 * instVy + 0.35 * prevV.vy }
-          : { vx: instVx, vy: instVy };
+        if (!prevV) {
+          velocities[i] = { vx: instVx, vy: instVy };
+        } else {
+          const revX = instVx * prevV.vx < 0;
+          const revY = instVy * prevV.vy < 0;
+          velocities[i] = {
+            vx: revX ? instVx : 0.75 * instVx + 0.25 * prevV.vx,
+            vy: revY ? instVy : 0.75 * instVy + 0.25 * prevV.vy,
+          };
+        }
       }
     } else {
       for (let i = 0; i < 21; i++) {
@@ -214,6 +254,7 @@ export class HandTrackStabilizer {
 
     slot.confirmFrames = slot.active ? slot.confirmFrames + 1 : 1;
     slot.active = true;
+    slot.orphaned = false;
     slot.lastSeenMs = nowMs;
     slot.anchor = anchor;
     slot.handedness = hand.handedness;
@@ -239,9 +280,11 @@ export class HandTrackStabilizer {
       if (!slot.active || !slot.landmarks) continue;
 
       const ageMs = Math.max(0, nowMs - slot.lastSeenMs);
-      if (ageMs > holdMs) {
+      const effectiveHoldMs = slot.orphaned ? Math.min(holdMs, ORPHAN_HOLD_MS) : holdMs;
+      if (ageMs > effectiveHoldMs) {
         slot.active = false;
         slot.confirmFrames = 0;
+        slot.orphaned = false;
         slot.landmarks = null;
         slot.velocities = null;
         continue;
@@ -258,9 +301,9 @@ export class HandTrackStabilizer {
 
       let renderLandmarks = slot.landmarks;
       if (this.predictLead && slot.velocities) {
-        const decay = Math.exp(-ageMs / 75);
-        const leadSec =
-          Math.min(Math.max((ageMs + this.lastInferMs * 0.55) / 1000, 0), MAX_LEAD_SEC) * decay;
+        const baseLeadSec = Math.min(this.lastInferMs * 0.45, 22) / 1000;
+        const interFrameSec = Math.min(ageMs, 38) / 1000;
+        const leadSec = Math.min(baseLeadSec + interFrameSec, 0.055);
         if (leadSec > 0.001) {
           const predicted = new Array(21);
           for (let k = 0; k < 21; k++) {

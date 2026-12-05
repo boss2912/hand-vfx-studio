@@ -21,6 +21,7 @@ const smoothingSlider = document.getElementById('smoothing-slider');
 const smoothingValEl = document.getElementById('smoothing-val');
 const lightSlider = document.getElementById('light-slider');
 const lightValEl = document.getElementById('light-val');
+const handsModeBtn = document.getElementById('hands-mode-btn');
 const rgbBtn = document.getElementById('rgb-btn');
 const leadBtn = document.getElementById('lead-btn');
 const mirrorBtn = document.getElementById('mirror-btn');
@@ -30,6 +31,7 @@ const DEFAULTS = {
   threshold: 0.35,
   smoothing: 1,
   lightBoost: 1.0,
+  maxHands: 2,
   useRgbFilter: true,
   predictLead: true,
   mirror: true,
@@ -74,7 +76,9 @@ function shortenGpuName(raw) {
   return 'WebGL';
 }
 
-function syncCanvasSize(canvas) {
+const canvasSizes = new Map();
+
+function measureCanvas(canvas) {
   const rect = canvas.getBoundingClientRect();
   const targetW = Math.max(2, Math.round(rect.width));
   const targetH = Math.max(2, Math.round(rect.height));
@@ -82,8 +86,31 @@ function syncCanvasSize(canvas) {
     canvas.width = targetW;
     canvas.height = targetH;
   }
-  return { w: targetW, h: targetH };
+  const size = { w: targetW, h: targetH };
+  canvasSizes.set(canvas, size);
+  return size;
 }
+
+function getCanvasSize(canvas) {
+  return canvasSizes.get(canvas) || measureCanvas(canvas);
+}
+
+if (typeof ResizeObserver !== 'undefined') {
+  const ro = new ResizeObserver((entries) => {
+    for (let i = 0; i < entries.length; i++) {
+      measureCanvas(entries[i].target);
+    }
+  });
+  ro.observe(cameraCanvas);
+  ro.observe(skeletonCanvas);
+}
+
+function syncVisibilityPause() {
+  if (!worker) return;
+  worker.postMessage({ type: 'pause', paused: document.hidden });
+}
+
+document.addEventListener('visibilitychange', syncVisibilityPause);
 
 function pushWorkerConfig() {
   if (!worker) return;
@@ -92,10 +119,12 @@ function pushWorkerConfig() {
   const trk = Math.max(0.2, Number((det - 0.05).toFixed(2)));
   worker.postMessage({
     type: 'config',
+    numHands: state.maxHands,
     minDet: det,
     minPres: pres,
     minTrk: trk,
     lightBoost: state.lightBoost,
+    useRgbFilter: state.useRgbFilter,
   });
 }
 
@@ -108,6 +137,10 @@ function updateControlsUI() {
 
   lightSlider.value = String(state.lightBoost);
   lightValEl.textContent = `${state.lightBoost.toFixed(2)}x`;
+
+  handsModeBtn.textContent = state.maxHands === 1 ? 'Hands: 1 (Fast)' : 'Hands: 2';
+  handsModeBtn.classList.toggle('is-active', state.maxHands === 1);
+  document.documentElement.dataset.maxHands = String(state.maxHands);
 
   rgbBtn.textContent = state.useRgbFilter ? 'RGB Filter: ON' : 'RGB Filter: OFF';
   rgbBtn.classList.toggle('is-active', state.useRgbFilter);
@@ -138,10 +171,17 @@ lightSlider.addEventListener('input', () => {
   pushWorkerConfig();
 });
 
+handsModeBtn.addEventListener('click', () => {
+  state.maxHands = state.maxHands === 2 ? 1 : 2;
+  updateControlsUI();
+  pushWorkerConfig();
+});
+
 rgbBtn.addEventListener('click', () => {
   state.useRgbFilter = !state.useRgbFilter;
   stabilizer.setUseRgbFilter(state.useRgbFilter);
   updateControlsUI();
+  pushWorkerConfig();
 });
 
 leadBtn.addEventListener('click', () => {
@@ -159,6 +199,7 @@ resetBtn.addEventListener('click', () => {
   state.threshold = DEFAULTS.threshold;
   state.smoothing = DEFAULTS.smoothing;
   state.lightBoost = DEFAULTS.lightBoost;
+  state.maxHands = DEFAULTS.maxHands;
   state.useRgbFilter = DEFAULTS.useRgbFilter;
   state.predictLead = DEFAULTS.predictLead;
   state.mirror = DEFAULTS.mirror;
@@ -197,10 +238,11 @@ async function startCameraAndTracker() {
 
       if (msg.type === 'ready') {
         const engine = msg.delegate || 'GPU';
-        statEngineEl.textContent = `320p · ${engine} (${shortGpu})`;
+        statEngineEl.textContent = `256p · ${engine} (${shortGpu})`;
         document.documentElement.dataset.loaded = '1';
         document.documentElement.dataset.trackerReady = '1';
         document.documentElement.dataset.delegate = engine;
+        syncVisibilityPause();
         return;
       }
 
@@ -218,11 +260,12 @@ async function startCameraAndTracker() {
 
     const [track] = stream.getVideoTracks();
     const initialOpts = {
-      numHands: 2,
+      numHands: state.maxHands,
       minDet: state.threshold,
       minPres: state.threshold,
       minTrk: Math.max(0.2, Number((state.threshold - 0.05).toFixed(2))),
       lightBoost: state.lightBoost,
+      useRgbFilter: state.useRgbFilter,
     };
 
     if ('MediaStreamTrackProcessor' in window && track) {
@@ -274,7 +317,7 @@ function updateStatsHUD(nowMs, hands) {
   }
 
   statResEl.textContent = `${state.mediaW}×${state.mediaH}`;
-  statHandsEl.textContent = `${hands.length}/2`;
+  statHandsEl.textContent = `${hands.length}/${state.maxHands}`;
   statFpsEl.textContent = `${state.fps} fps`;
   statInferEl.textContent = `${state.lastInferMs.toFixed(1)} ms`;
   statBlockedEl.textContent = String(stabilizer.getRejectedCount());
@@ -290,9 +333,10 @@ function updateStatsHUD(nowMs, hands) {
 
 function renderLoop(nowMs) {
   requestAnimationFrame(renderLoop);
+  if (document.hidden) return;
 
-  const camSize = syncCanvasSize(cameraCanvas);
-  const skelSize = syncCanvasSize(skeletonCanvas);
+  const camSize = getCanvasSize(cameraCanvas);
+  const skelSize = getCanvasSize(skeletonCanvas);
   const renderHands = stabilizer.getRenderHands(nowMs);
 
   renderCameraPane(cameraCtx, camSize.w, camSize.h, videoEl, state.mediaW, state.mediaH, renderHands, {
