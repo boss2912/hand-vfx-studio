@@ -31,7 +31,7 @@ const mirrorBtn = document.getElementById('mirror-btn');
 const resetBtn = document.getElementById('reset-btn');
 
 const DEFAULTS = {
-  threshold: 0.35,
+  threshold: 0.5, // 0.35 let a pink chair pass as a hand in ~30% of frames; 0.5 = 0% ghosts, real hand 100%
   smoothing: 1,
   lightBoost: 1.0,
   delegate: 'GPU',
