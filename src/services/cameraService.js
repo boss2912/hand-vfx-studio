@@ -29,6 +29,7 @@ export class CameraService {
     this.videoEl = videoEl;
     this.onBeforeRelease = options.onBeforeRelease || null;
     this.onActiveStreamChanged = options.onActiveStreamChanged || null;
+    this.autoExposure = options.autoExposure || null;
     this.masterStream = null;
     this.pendingPromise = null;
     this.activeDeviceId = null;
@@ -135,6 +136,7 @@ export class CameraService {
   }
 
   releaseMaster() {
+    this.autoExposure?.detach();
     if (this.masterStream) {
       const tracks = this.masterStream.getTracks();
       for (let i = 0; i < tracks.length; i++) {
@@ -218,6 +220,7 @@ export class CameraService {
         }
 
         this.masterStream = stream;
+        this.autoExposure?.attach(track, this.videoEl);
         this.activeDeviceId = st.deviceId || chosen?.deviceId || null;
         this.meta = {
           label: matchedCam?.label || track?.label || 'default',

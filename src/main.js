@@ -7,6 +7,7 @@ import './styles/vfxRail.css';
 import { VFX_REGISTRY } from './config/vfxRegistry.js';
 import { ThemeService } from './services/themeService.js';
 import { CameraService } from './services/cameraService.js';
+import { AutoExposureService } from './services/autoExposureService.js';
 import { StageController } from './components/stageController.js';
 import { DrawerController } from './components/drawerController.js';
 import { ThemePicker } from './components/themePicker.js';
@@ -63,6 +64,7 @@ if (handCursorBtn) {
 }
 
 const cameraService = new CameraService(document.getElementById('shared-webcam'), {
+  autoExposure: new AutoExposureService({ targetFps: 30 }),
   onBeforeRelease: () => {
     stageController.stopOutgoingClones();
     stopTrackerPopupTracks();
