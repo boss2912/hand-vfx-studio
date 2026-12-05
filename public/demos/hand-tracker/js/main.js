@@ -11,6 +11,7 @@ const statEngineEl = document.getElementById('stat-engine');
 const statResEl = document.getElementById('stat-res');
 const statHandsEl = document.getElementById('stat-hands');
 const statFpsEl = document.getElementById('stat-fps');
+const statDetEl = document.getElementById('stat-det');
 const statInferEl = document.getElementById('stat-infer');
 const statRealEl = document.getElementById('stat-real');
 const statBlockedEl = document.getElementById('stat-blocked');
@@ -21,6 +22,7 @@ const smoothingSlider = document.getElementById('smoothing-slider');
 const smoothingValEl = document.getElementById('smoothing-val');
 const lightSlider = document.getElementById('light-slider');
 const lightValEl = document.getElementById('light-val');
+const engineBtn = document.getElementById('engine-btn');
 const handsModeBtn = document.getElementById('hands-mode-btn');
 const rgbBtn = document.getElementById('rgb-btn');
 const leadBtn = document.getElementById('lead-btn');
@@ -31,6 +33,7 @@ const DEFAULTS = {
   threshold: 0.35,
   smoothing: 1,
   lightBoost: 1.0,
+  delegate: 'GPU',
   maxHands: 2,
   useRgbFilter: true,
   predictLead: true,
@@ -44,9 +47,14 @@ const state = {
   lastInferMs: 0,
   frameCount: 0,
   fps: 0,
+  detCount: 0,
+  detHz: 0,
+  lastDetWindowMs: performance.now(),
   lastStatUpdateMs: 0,
   lastFpsWindowMs: performance.now(),
 };
+
+let shortGpuName = 'WebGL';
 
 const stabilizer = new HandTrackStabilizer(state.smoothing, state.predictLead, state.useRgbFilter);
 let worker = null;
@@ -116,7 +124,7 @@ function pushWorkerConfig() {
   if (!worker) return;
   const det = state.threshold;
   const pres = state.threshold;
-  const trk = Math.max(0.2, Number((det - 0.05).toFixed(2)));
+  const trk = Math.max(0.12, Number((det - 0.15).toFixed(2)));
   worker.postMessage({
     type: 'config',
     numHands: state.maxHands,
@@ -138,11 +146,14 @@ function updateControlsUI() {
   lightSlider.value = String(state.lightBoost);
   lightValEl.textContent = `${state.lightBoost.toFixed(2)}x`;
 
+  engineBtn.textContent = state.delegate === 'CPU' ? 'CPU' : 'GPU';
+  engineBtn.classList.toggle('is-active', state.delegate === 'CPU');
+
   handsModeBtn.textContent = state.maxHands === 1 ? 'Hands: 1 (Fast)' : 'Hands: 2';
   handsModeBtn.classList.toggle('is-active', state.maxHands === 1);
   document.documentElement.dataset.maxHands = String(state.maxHands);
 
-  rgbBtn.textContent = state.useRgbFilter ? 'RGB Filter: ON' : 'RGB Filter: OFF';
+  rgbBtn.textContent = state.useRgbFilter ? 'RGB: ON' : 'RGB: OFF';
   rgbBtn.classList.toggle('is-active', state.useRgbFilter);
   document.documentElement.dataset.rgbFilter = state.useRgbFilter ? 'on' : 'off';
 
@@ -171,6 +182,16 @@ lightSlider.addEventListener('input', () => {
   pushWorkerConfig();
 });
 
+engineBtn.addEventListener('click', () => {
+  state.delegate = state.delegate === 'GPU' ? 'CPU' : 'GPU';
+  state.detCount = 0;
+  state.detHz = 0;
+  state.lastDetWindowMs = performance.now();
+  statEngineEl.textContent = 'Switching...';
+  updateControlsUI();
+  worker?.postMessage({ type: 'set-delegate', delegate: state.delegate });
+});
+
 handsModeBtn.addEventListener('click', () => {
   state.maxHands = state.maxHands === 2 ? 1 : 2;
   updateControlsUI();
@@ -196,9 +217,11 @@ mirrorBtn.addEventListener('click', () => {
 });
 
 resetBtn.addEventListener('click', () => {
+  const prevDelegate = state.delegate;
   state.threshold = DEFAULTS.threshold;
   state.smoothing = DEFAULTS.smoothing;
   state.lightBoost = DEFAULTS.lightBoost;
+  state.delegate = DEFAULTS.delegate;
   state.maxHands = DEFAULTS.maxHands;
   state.useRgbFilter = DEFAULTS.useRgbFilter;
   state.predictLead = DEFAULTS.predictLead;
@@ -208,6 +231,10 @@ resetBtn.addEventListener('click', () => {
   stabilizer.setPredictLead(state.predictLead);
   stabilizer.reset();
   updateControlsUI();
+  if (prevDelegate !== state.delegate) {
+    statEngineEl.textContent = 'Switching...';
+    worker?.postMessage({ type: 'set-delegate', delegate: state.delegate });
+  }
   pushWorkerConfig();
 });
 
@@ -215,7 +242,7 @@ async function startCameraAndTracker() {
   if (!navigator.mediaDevices?.getUserMedia) return;
 
   const gpuRenderer = probeGpuRenderer();
-  const shortGpu = shortenGpuName(gpuRenderer);
+  shortGpuName = shortenGpuName(gpuRenderer);
   document.documentElement.dataset.gpuRenderer = gpuRenderer;
 
   try {
@@ -238,10 +265,13 @@ async function startCameraAndTracker() {
 
       if (msg.type === 'ready') {
         const engine = msg.delegate || 'GPU';
-        statEngineEl.textContent = `256p · ${engine} (${shortGpu})`;
+        state.delegate = engine;
+        statEngineEl.textContent =
+          engine === 'CPU' ? '256p · CPU (XNNPACK)' : `256p · GPU (${shortGpuName})`;
         document.documentElement.dataset.loaded = '1';
         document.documentElement.dataset.trackerReady = '1';
         document.documentElement.dataset.delegate = engine;
+        updateControlsUI();
         syncVisibilityPause();
         return;
       }
@@ -251,19 +281,29 @@ async function startCameraAndTracker() {
           state.mediaW = msg.fw;
           state.mediaH = msg.fh;
         }
+        const now = performance.now();
+        state.detCount++;
+        const detDt = now - state.lastDetWindowMs;
+        if (detDt >= 500) {
+          state.detHz = Math.round((state.detCount * 1000) / detDt);
+          state.detCount = 0;
+          state.lastDetWindowMs = now;
+          document.documentElement.dataset.detHz = String(state.detHz);
+        }
         state.lastInferMs = msg.inferMs || 0;
         document.documentElement.dataset.inferMs = state.lastInferMs.toFixed(1);
         const aspect = state.mediaW / Math.max(state.mediaH, 1);
-        stabilizer.updateDetections(msg.hands || [], performance.now(), state.lastInferMs, aspect);
+        stabilizer.updateDetections(msg.hands || [], now, state.lastInferMs, aspect);
       }
     };
 
     const [track] = stream.getVideoTracks();
     const initialOpts = {
+      delegate: state.delegate,
       numHands: state.maxHands,
       minDet: state.threshold,
       minPres: state.threshold,
-      minTrk: Math.max(0.2, Number((state.threshold - 0.05).toFixed(2))),
+      minTrk: Math.max(0.12, Number((state.threshold - 0.15).toFixed(2))),
       lightBoost: state.lightBoost,
       useRgbFilter: state.useRgbFilter,
     };
@@ -319,8 +359,10 @@ function updateStatsHUD(nowMs, hands) {
   statResEl.textContent = `${state.mediaW}×${state.mediaH}`;
   statHandsEl.textContent = `${hands.length}/${state.maxHands}`;
   statFpsEl.textContent = `${state.fps} fps`;
+  statDetEl.textContent = `${state.detHz} Hz`;
   statInferEl.textContent = `${state.lastInferMs.toFixed(1)} ms`;
   statBlockedEl.textContent = String(stabilizer.getRejectedCount());
+  document.documentElement.dataset.lastReject = stabilizer.getLastRejectReason() || '';
 
   if (hands.length > 0) {
     const primary = hands[0];

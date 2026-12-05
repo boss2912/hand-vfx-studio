@@ -12,10 +12,36 @@
 })();
 
 let detector = null;
+let visionResolver = null;
+let HandLandmarkerClass = null;
 let running = false;
 let paused = false;
+let recreating = false;
 let activeDelegate = 'GPU';
 let lastTs = 0;
+
+const MODEL_PATH_REL = '/mediapipe/models/hand_landmarker.task';
+
+async function createHandDetector(preferredDelegate, configOpts) {
+  const modelPath = self.location.origin + MODEL_PATH_REL;
+  const req = preferredDelegate === 'CPU' ? 'CPU' : 'GPU';
+  try {
+    detector = await HandLandmarkerClass.createFromOptions(visionResolver, {
+      baseOptions: { modelAssetPath: modelPath, delegate: req },
+      runningMode: 'VIDEO',
+      ...configOpts,
+    });
+    activeDelegate = req;
+  } catch {
+    const fallback = req === 'GPU' ? 'CPU' : 'GPU';
+    detector = await HandLandmarkerClass.createFromOptions(visionResolver, {
+      baseOptions: { modelAssetPath: modelPath, delegate: fallback },
+      runningMode: 'VIDEO',
+      ...configOpts,
+    });
+    activeDelegate = fallback;
+  }
+}
 
 let lightBoost = 1.0;
 let useRgbFilter = true;
@@ -285,7 +311,7 @@ async function readLoop(reader) {
       break;
     }
 
-    if (paused) {
+    if (paused || recreating) {
       frame.close();
       continue;
     }
@@ -300,7 +326,7 @@ async function readLoop(reader) {
 
 async function processLoop() {
   while (running) {
-    if (!latestFrame || paused) {
+    if (!latestFrame || paused || recreating || !detector) {
       await new Promise((resolve) => {
         wakeProcess = resolve;
       });
@@ -394,6 +420,34 @@ self.onmessage = async (ev) => {
     return;
   }
 
+  if (type === 'set-delegate' && HandLandmarkerClass && visionResolver) {
+    const req = data.delegate === 'CPU' ? 'CPU' : 'GPU';
+    recreating = true;
+    if (latestFrame) {
+      latestFrame.close();
+      latestFrame = null;
+    }
+    try {
+      detector?.close?.();
+    } catch {
+      // ignore teardown errors
+    }
+    detector = null;
+    rgbCache = [];
+    lastDetectedCount = 0;
+    ignoreNextInferSpike = true;
+    await createHandDetector(req, appliedDetOpts || {
+      numHands: 2,
+      minHandDetectionConfidence: 0.35,
+      minHandPresenceConfidence: 0.35,
+      minTrackingConfidence: 0.2,
+    });
+    recreating = false;
+    postMessage({ type: 'ready', delegate: activeDelegate });
+    signalProcess();
+    return;
+  }
+
   if (type === 'config') {
     if (typeof data.lightBoost === 'number') {
       lightBoost = Math.min(2.0, Math.max(1.0, data.lightBoost));
@@ -439,7 +493,7 @@ self.onmessage = async (ev) => {
 
   if (type === 'frame' && detector && running && data.bitmap) {
     const bmp = data.bitmap;
-    if (paused) {
+    if (paused || recreating) {
       bmp.close?.();
       return;
     }
@@ -496,32 +550,19 @@ self.onmessage = async (ev) => {
   }
 
   const WASM_BASE = self.location.origin + '/mediapipe/wasm';
-  const MODEL_PATH = self.location.origin + '/mediapipe/models/hand_landmarker.task';
   self.importScripts(self.location.origin + '/mediapipe/wasm/vision_bundle.js');
   const { FilesetResolver, HandLandmarker } = self.mediapipeVision;
+  HandLandmarkerClass = HandLandmarker;
 
-  const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
+  visionResolver = await FilesetResolver.forVisionTasks(WASM_BASE);
   const baseConfig = {
-    runningMode: 'VIDEO',
     numHands: Math.min(options.numHands ?? 2, 2),
     minHandDetectionConfidence: options.minDet ?? 0.35,
     minHandPresenceConfidence: options.minPres ?? 0.35,
-    minTrackingConfidence: options.minTrk ?? 0.30,
+    minTrackingConfidence: options.minTrk ?? 0.2,
   };
 
-  try {
-    detector = await HandLandmarker.createFromOptions(vision, {
-      baseOptions: { modelAssetPath: MODEL_PATH, delegate: 'GPU' },
-      ...baseConfig,
-    });
-    activeDelegate = 'GPU';
-  } catch {
-    detector = await HandLandmarker.createFromOptions(vision, {
-      baseOptions: { modelAssetPath: MODEL_PATH, delegate: 'CPU' },
-      ...baseConfig,
-    });
-    activeDelegate = 'CPU';
-  }
+  await createHandDetector(options.delegate || 'GPU', baseConfig);
 
   appliedDetOpts = {
     numHands: baseConfig.numHands,

@@ -152,7 +152,8 @@ export function validateAndAnalyzeHand(hand, aspect = 16 / 9, options = {}) {
 
   // L3: Palm geometry + 3D triangle coherence
   const screenPalmScale = distAspect(lm[0], lm[9], aspect);
-  if (screenPalmScale < 0.05 || screenPalmScale > 0.85) {
+  const minScale = isAlreadyTracked ? 0.04 : 0.05;
+  if (screenPalmScale < minScale || screenPalmScale > 0.85) {
     return {
       isRealHand: false,
       realScore: 0,
@@ -236,13 +237,21 @@ export function validateAndAnalyzeHand(hand, aspect = 16 / 9, options = {}) {
     temporal: tempScore,
   };
 
-  const minPalm = isAlreadyTracked ? 0.18 : 0.3;
-  const minJoints = isAlreadyTracked ? 0.22 : 0.35;
-  const minReal = isAlreadyTracked ? 0.26 : 0.44;
+  const minPalm = isAlreadyTracked ? 0.06 : 0.28;
+  const minJoints = isAlreadyTracked ? 0.08 : 0.32;
+  const minReal = isAlreadyTracked ? 0.16 : 0.42;
 
-  // Soft-veto for RGB filter: rejects weak background hallucinations while preserving strong real hands under colored LED lighting
+  // Soft-veto for RGB filter on unconfirmed births: skip when backlit dark/overexposed so real moving hands aren't blocked
+  const meanRgb = hand.rgbMetrics?.meanRgb;
+  const meanLuma = meanRgb ? 0.299 * meanRgb[0] + 0.587 * meanRgb[1] + 0.114 * meanRgb[2] : 128;
   const nonRgbStrength = (modelScore + palmScore + jointScore) / 3;
-  const rgbVeto = hasRgb && !isAlreadyTracked && rgbScore < 0.22 && nonRgbStrength < 0.8;
+  const rgbVeto =
+    hasRgb &&
+    !isAlreadyTracked &&
+    rgbScore < 0.22 &&
+    nonRgbStrength < 0.8 &&
+    meanLuma > 38 &&
+    meanLuma < 236;
 
   if (palmScore < minPalm || jointScore < minJoints || realScore < minReal || rgbVeto) {
     let reason = 'low-score';

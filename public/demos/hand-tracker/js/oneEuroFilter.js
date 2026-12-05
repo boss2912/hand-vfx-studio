@@ -12,7 +12,7 @@ function exponentialSmoothing(a, x, xPrev) {
  * suppresses static landmark jitter while preserving instant velocity response.
  */
 export class OneEuroFilter {
-  constructor(minCutoff = 1.2, beta = 0.16, dCutoff = 1.0) {
+  constructor(minCutoff = 1.2, beta = 0.16, dCutoff = 4.5) {
     this.minCutoff = minCutoff;
     this.beta = beta;
     this.dCutoff = dCutoff;
@@ -20,9 +20,10 @@ export class OneEuroFilter {
     this.dxPrev = 0;
   }
 
-  setParams({ minCutoff, beta }) {
+  setParams({ minCutoff, beta, dCutoff }) {
     if (typeof minCutoff === 'number') this.minCutoff = minCutoff;
     if (typeof beta === 'number') this.beta = beta;
+    if (typeof dCutoff === 'number') this.dCutoff = dCutoff;
   }
 
   reset() {
@@ -56,13 +57,14 @@ export class OneEuroFilter {
  * Smooths all 21 (x, y, z) landmarks of a single tracked hand independently.
  */
 export class LandmarkSmoother {
-  constructor(params = { minCutoff: 1.2, beta: 0.16 }) {
+  constructor(params = { minCutoff: 1.2, beta: 0.16, dCutoff: 4.5 }) {
+    const dCutoff = typeof params.dCutoff === 'number' ? params.dCutoff : 4.5;
     this.channels = [];
     for (let i = 0; i < 21; i++) {
       this.channels.push({
-        x: new OneEuroFilter(params.minCutoff, params.beta),
-        y: new OneEuroFilter(params.minCutoff, params.beta),
-        z: new OneEuroFilter(params.minCutoff, params.beta),
+        x: new OneEuroFilter(params.minCutoff, params.beta, dCutoff),
+        y: new OneEuroFilter(params.minCutoff, params.beta, dCutoff),
+        z: new OneEuroFilter(params.minCutoff, params.beta, dCutoff),
       });
     }
   }

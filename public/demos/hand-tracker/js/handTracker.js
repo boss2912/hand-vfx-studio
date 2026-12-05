@@ -2,10 +2,10 @@ import { LandmarkSmoother } from './oneEuroFilter.js';
 import { validateAndAnalyzeHand } from './handValidator.js';
 
 export const SMOOTHING_PRESETS = {
-  0: { label: 'Raw', minCutoff: 999, beta: 0 },
-  1: { label: 'Snap', minCutoff: 8.0, beta: 3.5 },
-  2: { label: 'Balanced', minCutoff: 3.5, beta: 1.2 },
-  3: { label: 'Steady', minCutoff: 1.5, beta: 0.35 },
+  0: { label: 'Raw', minCutoff: 999, beta: 0, dCutoff: 6.0 },
+  1: { label: 'Snap', minCutoff: 14.0, beta: 6.0, dCutoff: 5.0 },
+  2: { label: 'Balanced', minCutoff: 5.5, beta: 2.2, dCutoff: 4.5 },
+  3: { label: 'Steady', minCutoff: 2.0, beta: 0.6, dCutoff: 3.5 },
 };
 
 const CONFIRM_REQUIRED = 1;
@@ -45,6 +45,7 @@ export class HandTrackStabilizer {
     this.useRgbFilter = useRgbFilter;
     this.lastInferMs = 0;
     this.rejectedCount = 0;
+    this.lastRejectReason = null;
 
     const preset = SMOOTHING_PRESETS[smoothingLevel] || SMOOTHING_PRESETS[1];
     this.slots = [0, 1].map((slotId) => ({
@@ -53,6 +54,7 @@ export class HandTrackStabilizer {
       confirmFrames: 0,
       lastSeenMs: 0,
       orphaned: false,
+      reversalDamp: 1,
       anchor: { x: 0, y: 0 },
       handedness: null,
       score: 0,
@@ -88,12 +90,18 @@ export class HandTrackStabilizer {
     return this.rejectedCount;
   }
 
+  getLastRejectReason() {
+    return this.lastRejectReason;
+  }
+
   reset() {
     this.rejectedCount = 0;
+    this.lastRejectReason = null;
     for (let i = 0; i < this.slots.length; i++) {
       this.slots[i].active = false;
       this.slots[i].confirmFrames = 0;
       this.slots[i].orphaned = false;
+      this.slots[i].reversalDamp = 1;
       this.slots[i].landmarks = null;
       this.slots[i].velocities = null;
       this.slots[i].layers = null;
@@ -170,6 +178,7 @@ export class HandTrackStabilizer {
           this.applyToSlot(slot, candidates[bestIdx], analysis, nowMs);
         } else {
           this.rejectedCount++;
+          this.lastRejectReason = analysis.reason;
         }
       }
     }
@@ -185,6 +194,7 @@ export class HandTrackStabilizer {
       });
       if (!analysis.isRealHand) {
         this.rejectedCount++;
+        this.lastRejectReason = analysis.reason;
         continue;
       }
 
@@ -193,6 +203,7 @@ export class HandTrackStabilizer {
         const slot = this.slots[s];
         slot.confirmFrames = 0;
         slot.orphaned = false;
+        slot.reversalDamp = 1;
         slot.velocities = null;
         slot.smoother.reset();
         matchedSlots.add(s);
@@ -230,6 +241,7 @@ export class HandTrackStabilizer {
       this.smoothingLevel === 0 ? hand.landmarks : slot.smoother.filter(hand.landmarks, dtSec);
 
     const velocities = new Array(21);
+    let anyReversal = false;
     if (prevLandmarks && slot.active) {
       for (let i = 0; i < 21; i++) {
         const instVx = (filtered[i].x - prevLandmarks[i].x) / dtSec;
@@ -240,16 +252,21 @@ export class HandTrackStabilizer {
         } else {
           const revX = instVx * prevV.vx < 0;
           const revY = instVy * prevV.vy < 0;
+          if ((i === 0 || i === 9) && (revX || revY)) {
+            anyReversal = true;
+          }
           velocities[i] = {
             vx: revX ? instVx : 0.75 * instVx + 0.25 * prevV.vx,
             vy: revY ? instVy : 0.75 * instVy + 0.25 * prevV.vy,
           };
         }
       }
+      slot.reversalDamp = anyReversal ? 0.2 : Math.min(1, (slot.reversalDamp ?? 1) + 0.45);
     } else {
       for (let i = 0; i < 21; i++) {
         velocities[i] = { vx: 0, vy: 0 };
       }
+      slot.reversalDamp = 1;
     }
 
     slot.confirmFrames = slot.active ? slot.confirmFrames + 1 : 1;
@@ -301,16 +318,16 @@ export class HandTrackStabilizer {
 
       let renderLandmarks = slot.landmarks;
       if (this.predictLead && slot.velocities) {
-        const baseLeadSec = Math.min(this.lastInferMs * 0.45, 22) / 1000;
-        const interFrameSec = Math.min(ageMs, 38) / 1000;
-        const leadSec = Math.min(baseLeadSec + interFrameSec, 0.055);
+        const baseLeadSec = Math.min(this.lastInferMs * 0.35, 14) / 1000;
+        const interFrameSec = Math.min(ageMs, 24) / 1000;
+        const leadSec = Math.min(baseLeadSec + interFrameSec, 0.026) * (slot.reversalDamp ?? 1);
         if (leadSec > 0.001) {
           const predicted = new Array(21);
           for (let k = 0; k < 21; k++) {
             const p = slot.landmarks[k];
             const v = slot.velocities[k];
             const spd = Math.hypot(v.vx, v.vy);
-            const speedGate = spd <= 0.04 ? 0 : Math.min(1, (spd - 0.04) / 0.16);
+            const speedGate = spd <= 0.05 ? 0 : Math.min(1, (spd - 0.05) / 0.18);
             predicted[k] = {
               x: clamp01(p.x + v.vx * leadSec * speedGate),
               y: clamp01(p.y + v.vy * leadSec * speedGate),
