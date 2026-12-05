@@ -298,6 +298,36 @@ resetBtn.addEventListener('click', () => {
   pushWorkerConfig();
 });
 
+// Screen 1 borrows its camera from Screen 2 (window.opener). If Screen 2 reloads,
+// the borrowed track ends; wait until Screen 2 is ready again, then reload to re-borrow.
+// Polled, not an 'ended' listener: the track lives in Screen 2's page, and when that
+// page unloads the track dies without firing 'ended' (tested).
+function watchBorrowedCamera(stream) {
+  const track = stream.getVideoTracks()[0];
+  if (!track || !window.opener) return;
+  const deadCheck = setInterval(() => {
+    if (track.readyState !== 'ended') return;
+    clearInterval(deadCheck);
+    const giveUpAt = Date.now() + 10000;
+    const timer = setInterval(() => {
+      let ready = false;
+      try {
+        ready =
+          !window.opener ||
+          window.opener.closed ||
+          (window.opener.document.readyState === 'complete' &&
+            typeof window.opener.__acquireSharedCameraClone === 'function');
+      } catch {
+        ready = false;
+      }
+      if (ready || Date.now() > giveUpAt) {
+        clearInterval(timer);
+        location.reload();
+      }
+    }, 500);
+  }, 1000);
+}
+
 async function startCameraAndTracker() {
   if (!navigator.mediaDevices?.getUserMedia) return;
 
@@ -313,6 +343,7 @@ async function startCameraAndTracker() {
       audio: false,
     });
     videoEl.srcObject = stream;
+    watchBorrowedCamera(stream);
     await Promise.race([
       videoEl.play().catch(() => {}),
       new Promise((resolve) => setTimeout(resolve, 1500)),

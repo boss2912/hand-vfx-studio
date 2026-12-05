@@ -215,7 +215,9 @@ export class CameraService {
           if (this.videoEl.videoWidth === 0) {
             stream.getTracks().forEach((t) => t.stop());
             this.videoEl.srcObject = null;
-            throw new Error('CameraStalledNoFrames');
+            const stall = new Error('no frames within 2.4 s');
+            stall.name = 'CameraStalledNoFrames';
+            throw stall;
           }
         }
 
@@ -245,7 +247,9 @@ export class CameraService {
         lastError = err;
         if (
           err &&
-          (err.name === 'NotReadableError' || err.name === 'TrackStartError') &&
+          (err.name === 'NotReadableError' ||
+            err.name === 'TrackStartError' ||
+            err.name === 'CameraStalledNoFrames') &&
           attempt < maxAttempts - 1
         ) {
           await sleep(450);
@@ -299,7 +303,16 @@ export class CameraService {
           const alt = cams[i];
           if (chosen && alt.deviceId === chosen.deviceId) continue;
           try {
-            return await this.tryOpenDevice(md, alt);
+            const altStream = await this.tryOpenDevice(md, alt);
+            // Preferred camera failed once: say why, and keep trying to get back to it.
+            console.warn(
+              `[CameraService] fallback to "${alt.label}" because "${chosen?.label}" failed:`,
+              primaryErr?.name,
+              primaryErr?.message
+            );
+            this.meta.fallbackFrom = `${chosen?.label || 'camera'} (${primaryErr?.name || 'Error'})`;
+            this.scheduleReturnToPreferred(chosen?.deviceId);
+            return altStream;
           } catch {
             // keep trying next camera
           }
@@ -311,6 +324,45 @@ export class CameraService {
       this.notifyChange();
       throw primaryErr;
     }
+  }
+
+  scheduleReturnToPreferred(preferredId) {
+    clearTimeout(this.returnTimer);
+    if (!preferredId) return;
+    this.returnTimer = setTimeout(() => this.tryReturnToPreferred(preferredId), 5000);
+  }
+
+  async tryReturnToPreferred(preferredId) {
+    if (this.userSelectedDeviceId || this.switchingDeviceId || this.activeDeviceId === preferredId) return;
+    if (!this.devices.some((d) => d.deviceId === preferredId)) return;
+    // Probe beside the running fallback camera; only swap once a real frame arrives.
+    let probe = null;
+    try {
+      probe = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: preferredId } },
+        audio: false,
+      });
+      const v = document.createElement('video');
+      v.muted = true;
+      v.srcObject = probe;
+      await Promise.race([v.play().catch(() => {}), sleep(1500)]);
+      const deadline = Date.now() + 1500;
+      while (v.videoWidth === 0 && Date.now() < deadline) await sleep(60);
+      if (v.videoWidth === 0) throw new Error('probe got no frames');
+    } catch {
+      this.scheduleReturnToPreferred(preferredId);
+      return;
+    } finally {
+      probe?.getTracks().forEach((t) => t.stop());
+    }
+    if (this.userSelectedDeviceId || this.switchingDeviceId) return;
+    console.info('[CameraService] preferred camera is back, switching');
+    this.meta.fallbackFrom = null;
+    this.onBeforeRelease?.();
+    this.releaseMaster();
+    await sleep(80);
+    await this.getStream().catch(() => {});
+    this.onActiveStreamChanged?.(this.activeDeviceId);
   }
 
   async selectCamera(deviceId) {
