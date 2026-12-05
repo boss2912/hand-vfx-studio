@@ -17,6 +17,16 @@
               </div>
               <div id="theme-list" class="theme-list" role="radiogroup" aria-label="Background theme"></div>
             </section>
+            <section class="drawer-section drawer-section--compact">
+              <div class="drawer-header">
+                <span class="drawer-title">Dual-Screen Tracker</span>
+                <span id="tracker-link-badge" class="camera-count-badge">Local</span>
+              </div>
+              <div class="tracker-actions">
+                <button id="open-tracker-btn" class="connect-btn" type="button">Open Tracker (Screen 1)</button>
+                <button id="hand-cursor-btn" class="connect-btn is-connected" type="button">Hand Mouse: ON</button>
+              </div>
+            </section>
             <section class="drawer-section drawer-section--fill">
               <div class="drawer-header">
                 <span class="drawer-title">Cameras</span>
@@ -47,6 +57,7 @@
       <span>·</span>
       <a href="https://dev.shoya-kajita.com/069/" target="_blank" rel="noopener noreferrer">dev.shoya-kajita.com</a>
     </footer>
+    <div id="hand-cursor" aria-hidden="true"></div>
     <video id="shared-webcam" playsinline autoplay muted></video>
     <script type="module" src="/src/main.js"></script>
   </body>

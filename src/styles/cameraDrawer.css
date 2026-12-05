@@ -179,3 +179,59 @@
   padding: 4px;
   word-break: break-word;
 }
+
+.tracker-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tracker-actions .connect-btn.is-connected {
+  cursor: pointer;
+}
+
+.camera-count-badge.is-linked {
+  background-color: rgba(65, 255, 185, 0.16);
+  color: #41ffb9;
+  border: 1px solid rgba(65, 255, 185, 0.5);
+}
+
+#hand-cursor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2.5px solid #41ffb9;
+  background-color: rgba(18, 20, 25, 0.35);
+  pointer-events: none;
+  z-index: 9999;
+  opacity: 0;
+  transform: translate3d(-100px, -100px, 0);
+  transition: opacity 0.12s ease, border-color 0.12s ease, background-color 0.08s ease;
+}
+
+#hand-cursor::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background-color: #f5f7fa;
+}
+
+#hand-cursor.is-right {
+  border-color: #d2a0ff;
+}
+
+#hand-cursor.is-pinching {
+  background-color: rgba(65, 255, 185, 0.55);
+}
+
+#hand-cursor.is-right.is-pinching {
+  background-color: rgba(210, 160, 255, 0.55);
+}

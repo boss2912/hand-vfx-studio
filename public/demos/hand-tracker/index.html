@@ -25,6 +25,19 @@
         if (!md || typeof md.getUserMedia !== 'function') return;
         var origGetUserMedia = md.getUserMedia.bind(md);
 
+        function pickPreferredCamera(cams) {
+          if (!cams || !cams.length) return null;
+          for (var i = 0; i < cams.length; i++) {
+            var lbl1 = cams[i].label || '';
+            if (/32e6:9221|web camera/i.test(lbl1) && !/integrated/i.test(lbl1)) return cams[i];
+          }
+          for (var j = 0; j < cams.length; j++) {
+            var lbl2 = cams[j].label || '';
+            if (lbl2 && !/integrated|internal|front|ir camera|obs|virtual/i.test(lbl2)) return cams[j];
+          }
+          return cams.length > 1 ? cams[cams.length - 1] : cams[0];
+        }
+
         md.getUserMedia = async function (constraints) {
           if (!constraints || !constraints.video) {
             return origGetUserMedia(constraints);
@@ -59,7 +72,67 @@
               throw err;
             }
           }
-          return origGetUserMedia(constraints);
+
+          var cams = [];
+          if (typeof md.enumerateDevices === 'function') {
+            var devices = await md.enumerateDevices();
+            cams = devices.filter(function (d) {
+              return d.kind === 'videoinput';
+            });
+            var hasLabels = cams.some(function (c) {
+              return c.label && c.label.length > 0;
+            });
+            if (cams.length > 1 && !hasLabels) {
+              try {
+                var probe = await origGetUserMedia({ video: true, audio: false });
+                probe.getTracks().forEach(function (t) {
+                  t.stop();
+                });
+                devices = await md.enumerateDevices();
+                cams = devices.filter(function (d) {
+                  return d.kind === 'videoinput';
+                });
+              } catch (e) {}
+            }
+          }
+
+          var preferred = pickPreferredCamera(cams);
+          var stream = null;
+          if (preferred && preferred.deviceId) {
+            var baseVideo =
+              typeof constraints.video === 'object' && constraints.video !== null
+                ? Object.assign({}, constraints.video)
+                : {};
+            delete baseVideo.facingMode;
+            baseVideo.deviceId = { exact: preferred.deviceId };
+            try {
+              stream = await origGetUserMedia({ video: baseVideo, audio: Boolean(constraints.audio) });
+            } catch (err1) {
+              try {
+                stream = await origGetUserMedia({
+                  video: { deviceId: { exact: preferred.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
+                  audio: Boolean(constraints.audio),
+                });
+              } catch (err2) {
+                stream = await origGetUserMedia(constraints);
+              }
+            }
+          } else {
+            stream = await origGetUserMedia(constraints);
+          }
+
+          try {
+            var sTrack = stream.getVideoTracks()[0];
+            var sSet = sTrack && typeof sTrack.getSettings === 'function' ? sTrack.getSettings() : {};
+            var activeName = (preferred && preferred.label) || (sTrack && sTrack.label) || 'default';
+            document.documentElement.setAttribute('data-active-camera', activeName);
+            document.documentElement.setAttribute(
+              'data-camera-res',
+              (sSet.width || 0) + 'x' + (sSet.height || 0) + (sSet.frameRate ? '@' + Math.round(sSet.frameRate) : '')
+            );
+            document.documentElement.removeAttribute('data-camera-error');
+          } catch (e) {}
+          return stream;
         };
       })();
     </script>
@@ -70,6 +143,7 @@
         <div class="pane-labels">
           <span class="pill-tag pill-tag--accent">21-Point Hand Tracker</span>
           <span id="stat-engine" class="pill-tag">Engine --</span>
+          <span id="stat-sync" class="pill-tag">Sync: Waiting</span>
         </div>
         <div class="stats-row">
           <span class="stat-item">FOV <strong id="stat-res">--</strong></span>

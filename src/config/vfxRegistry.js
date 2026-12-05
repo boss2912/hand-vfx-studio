@@ -12,5 +12,4 @@ export const VFX_REGISTRY = [
   { id: '076', gridIndex: 6, url: '/demos/076/index.html' }, // 7. Glass Distortion
   { id: '080', gridIndex: 7, url: '/demos/080/index.html' }, // 8. Wave Distortion
   { id: '073', gridIndex: 8, url: '/demos/073/index.html' }, // 9. Interactive Metaball
-  { id: 'hand-tracker', gridIndex: 9, url: '/demos/hand-tracker/index.html' }, // 10. Precision Hand Tracker (50/50 Split)
 ];

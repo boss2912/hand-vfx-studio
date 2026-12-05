@@ -58,6 +58,12 @@ body {
   color: #38e8ff;
 }
 
+.pill-tag--live {
+  border-color: rgba(65, 255, 185, 0.55);
+  color: #41ffb9;
+  background-color: rgba(65, 255, 185, 0.1);
+}
+
 .stats-row {
   display: flex;
   align-items: center;

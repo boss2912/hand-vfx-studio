@@ -8,6 +8,7 @@ const cameraCtx = cameraCanvas.getContext('2d', { alpha: false });
 const skeletonCtx = skeletonCanvas.getContext('2d', { alpha: false });
 
 const statEngineEl = document.getElementById('stat-engine');
+const statSyncEl = document.getElementById('stat-sync');
 const statResEl = document.getElementById('stat-res');
 const statHandsEl = document.getElementById('stat-hands');
 const statFpsEl = document.getElementById('stat-fps');
@@ -59,6 +60,47 @@ let shortGpuName = 'WebGL';
 
 const stabilizer = new HandTrackStabilizer(state.smoothing, state.predictLead, state.useRgbFilter);
 let worker = null;
+
+const bridgeChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('hand-vfx-bridge') : null;
+let lastPeerPingMs = 0;
+
+function updateSyncBadge(nowMs = performance.now()) {
+  const isLive = lastPeerPingMs > 0 && nowMs - lastPeerPingMs < 4000;
+  if (statSyncEl) {
+    statSyncEl.textContent = isLive ? 'Sync: LIVE' : 'Sync: Waiting';
+    statSyncEl.classList.toggle('pill-tag--live', isLive);
+  }
+  document.documentElement.dataset.syncLive = isLive ? '1' : '0';
+  return isLive;
+}
+
+if (bridgeChannel) {
+  bridgeChannel.onmessage = (ev) => {
+    const msg = ev.data;
+    if (!msg) return;
+    if (msg.type === 'bridge-ping' || msg.type === 'bridge-pong') {
+      const now = performance.now();
+      lastPeerPingMs = now;
+      updateSyncBadge(now);
+      try {
+        bridgeChannel.postMessage({ type: 'bridge-alive', ts: now });
+      } catch {
+        // ignore channel close race
+      }
+      syncVisibilityPause();
+    }
+  };
+
+  setInterval(() => {
+    const now = performance.now();
+    updateSyncBadge(now);
+    try {
+      bridgeChannel.postMessage({ type: 'bridge-alive', ts: now });
+    } catch {
+      // ignore channel close race
+    }
+  }, 500);
+}
 
 function probeGpuRenderer() {
   try {
@@ -126,11 +168,13 @@ function releaseSyncedFrame() {
 }
 
 function syncVisibilityPause() {
-  if (document.hidden) {
+  const peerAlive = lastPeerPingMs > 0 && performance.now() - lastPeerPingMs < 4000;
+  const shouldPause = document.hidden && !peerAlive;
+  if (shouldPause) {
     releaseSyncedFrame();
   }
   if (!worker) return;
-  worker.postMessage({ type: 'pause', paused: document.hidden });
+  worker.postMessage({ type: 'pause', paused: shouldPause });
 }
 
 document.addEventListener('visibilitychange', syncVisibilityPause);
@@ -318,6 +362,40 @@ async function startCameraAndTracker() {
         document.documentElement.dataset.inferMs = state.lastInferMs.toFixed(1);
         const aspect = state.mediaW / Math.max(state.mediaH, 1);
         stabilizer.updateDetections(msg.hands || [], now, state.lastInferMs, aspect);
+
+        if (bridgeChannel) {
+          const stabilized = stabilizer.getRenderHands(now);
+          const payloadHands = new Array(stabilized.length);
+          for (let i = 0; i < stabilized.length; i++) {
+            const h = stabilized[i];
+            const lm = h.landmarks;
+            const pinching = lm && lm[4] && lm[8] ? Math.hypot(lm[8].x - lm[4].x, lm[8].y - lm[4].y) < 0.06 : false;
+            payloadHands[i] = {
+              slotId: h.slotId,
+              handedness: h.handedness,
+              score: h.score,
+              realScore: h.realScore,
+              gesture: h.gesture,
+              landmarks: lm,
+              idx: lm?.[8] || null,
+              th: lm?.[4] || null,
+              mid: lm?.[12] || null,
+              pinching,
+            };
+          }
+          try {
+            bridgeChannel.postMessage({
+              type: 'hand-frame',
+              ts: now,
+              fw: state.mediaW,
+              fh: state.mediaH,
+              mirror: state.mirror,
+              hands: payloadHands,
+            });
+          } catch {
+            // ignore channel error
+          }
+        }
       }
     };
 
@@ -422,6 +500,11 @@ function renderLoop(nowMs) {
 
 window.addEventListener('beforeunload', () => {
   releaseSyncedFrame();
+  try {
+    bridgeChannel?.close?.();
+  } catch {
+    // ignore close error
+  }
   try {
     worker?.postMessage({ type: 'dispose' });
     worker?.terminate();

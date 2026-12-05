@@ -12,10 +12,32 @@ import { DrawerController } from './components/drawerController.js';
 import { ThemePicker } from './components/themePicker.js';
 import { CameraDrawer } from './components/cameraDrawer.js';
 import { VfxRail } from './components/vfxRail/vfxRail.js';
+import { HandBridgeService } from './services/handBridgeService.js';
 
 const themeService = new ThemeService();
 
 const stageController = new StageController(document.getElementById('stage-frame'));
+
+const handBridgeService = new HandBridgeService({
+  linkBadgeEl: document.getElementById('tracker-link-badge'),
+  handCursorBtnEl: document.getElementById('hand-cursor-btn'),
+  cursorEl: document.getElementById('hand-cursor'),
+  stageFrameEl: document.getElementById('stage-frame'),
+});
+
+const openTrackerBtn = document.getElementById('open-tracker-btn');
+if (openTrackerBtn) {
+  openTrackerBtn.addEventListener('click', () => {
+    window.open('/demos/hand-tracker/index.html', 'hand_vfx_tracker_screen', 'width=1280,height=760');
+  });
+}
+
+const handCursorBtn = document.getElementById('hand-cursor-btn');
+if (handCursorBtn) {
+  handCursorBtn.addEventListener('click', () => {
+    handBridgeService.toggleHandCursor();
+  });
+}
 
 const cameraService = new CameraService(document.getElementById('shared-webcam'), {
   onBeforeRelease: () => stageController.stopOutgoingClones(),
