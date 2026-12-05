@@ -1,69 +1,15 @@
-export const FINGER_GROUPS = [
-  {
-    name: 'palm',
-    color: '#d8dee9',
-    edges: [
-      [0, 1],
-      [0, 5],
-      [5, 9],
-      [9, 13],
-      [13, 17],
-      [0, 17],
-    ],
-  },
-  {
-    name: 'thumb',
-    color: '#d9a441',
-    edges: [
-      [1, 2],
-      [2, 3],
-      [3, 4],
-    ],
-    joints: [1, 2, 3, 4],
-  },
-  {
-    name: 'index',
-    color: '#4ea8de',
-    edges: [
-      [5, 6],
-      [6, 7],
-      [7, 8],
-    ],
-    joints: [5, 6, 7, 8],
-  },
-  {
-    name: 'middle',
-    color: '#52b788',
-    edges: [
-      [9, 10],
-      [10, 11],
-      [11, 12],
-    ],
-    joints: [9, 10, 11, 12],
-  },
-  {
-    name: 'ring',
-    color: '#9d7cd8',
-    edges: [
-      [13, 14],
-      [14, 15],
-      [15, 16],
-    ],
-    joints: [13, 14, 15, 16],
-  },
-  {
-    name: 'pinky',
-    color: '#e06c75',
-    edges: [
-      [17, 18],
-      [18, 19],
-      [19, 20],
-    ],
-    joints: [17, 18, 19, 20],
-  },
-];
+const MINT = '#41ffb9';
+const VIOLET = '#d2a0ff';
+const DARK = '#121419';
+const WHITE = '#f5f7fa';
 
-const TIPS = new Set([4, 8, 12, 16, 20]);
+const CONNECTIONS = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [0, 17], [17, 18], [18, 19], [19, 20],
+];
 
 /**
  * Computes aspect-ratio-preserving Contain rect inside canvasW x canvasH
@@ -91,102 +37,123 @@ function mapLandmark(lm, rect, mirror) {
   };
 }
 
+function drawChip(ctx, text, x, y, color, rect) {
+  ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+  const tw = ctx.measureText(text).width;
+  const w = Math.round(tw + 20);
+  const h = 22;
+  const cx = Math.max(rect.x + 6, Math.min(Math.round(x), rect.x + rect.w - w - 6));
+  const cy = Math.max(rect.y + 6, Math.min(Math.round(y), rect.y + rect.h - h - 6));
+
+  ctx.fillStyle = 'rgba(18, 20, 25, 0.84)';
+  ctx.fillRect(cx, cy, w, h);
+  ctx.fillStyle = color;
+  ctx.fillRect(cx, cy, 3, h);
+
+  ctx.fillStyle = WHITE;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillText(text, cx + 10, cy + h * 0.5 + 0.5);
+}
+
 function drawSkeleton(ctx, rect, hand, mirror, { showLabels = true } = {}) {
   const pts = new Array(21);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
   for (let i = 0; i < 21; i++) {
-    pts[i] = mapLandmark(hand.landmarks[i], rect, mirror);
+    const pt = mapLandmark(hand.landmarks[i], rect, mirror);
+    pts[i] = pt;
+    if (pt.x < minX) minX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y > maxY) maxY = pt.y;
   }
 
+  const baseAlpha = hand.alpha ?? 1.0;
+  const color = hand.handedness === 'Left' ? MINT : VIOLET;
+  const loX = Math.max(rect.x + 2, minX - 22);
+  const loY = Math.max(rect.y + 2, minY - 22);
+  const hiX = Math.min(rect.x + rect.w - 2, maxX + 22);
+  const hiY = Math.min(rect.y + rect.h - 2, maxY + 22);
+  const bLen = Math.min(16, Math.max(8, (hiX - loX) * 0.22, (hiY - loY) * 0.22));
+
   ctx.save();
-  ctx.globalAlpha = hand.alpha ?? 1.0;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.shadowBlur = 0;
 
-  // Solid crisp bones grouped by palm & each finger
-  for (let g = 0; g < FINGER_GROUPS.length; g++) {
-    const grp = FINGER_GROUPS[g];
-    ctx.strokeStyle = grp.color;
-    ctx.lineWidth = grp.name === 'palm' ? 2.2 : 2.5;
+  // 1px bounding box + 3px L-shaped corner brackets (chrisoh.zip style, zero glow)
+  ctx.globalAlpha = baseAlpha * 0.72;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(loX, loY, Math.max(2, hiX - loX), Math.max(2, hiY - loY));
 
-    ctx.beginPath();
-    for (let e = 0; e < grp.edges.length; e++) {
-      const [a, b] = grp.edges[e];
-      ctx.moveTo(pts[a].x, pts[a].y);
-      ctx.lineTo(pts[b].x, pts[b].y);
-    }
-    ctx.stroke();
-  }
-
-  // Pinch connector between Thumb tip (4) and Index tip (8)
-  const pinchNormDist = Math.hypot(
-    hand.landmarks[4].x - hand.landmarks[8].x,
-    hand.landmarks[4].y - hand.landmarks[8].y
-  );
-  if (pinchNormDist < 0.06) {
-    ctx.save();
-    ctx.strokeStyle = '#eceff4';
-    ctx.lineWidth = 1.8;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    ctx.moveTo(pts[4].x, pts[4].y);
-    ctx.lineTo(pts[8].x, pts[8].y);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // Wrist ring (0)
-  ctx.fillStyle = '#0e1116';
-  ctx.strokeStyle = '#d8dee9';
-  ctx.lineWidth = 2;
+  ctx.globalAlpha = baseAlpha;
+  ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.arc(pts[0].x, pts[0].y, 5, 0, Math.PI * 2);
-  ctx.fill();
+  const corners = [
+    [loX, loY, 1, 1],
+    [hiX, loY, -1, 1],
+    [loX, hiY, 1, -1],
+    [hiX, hiY, -1, -1],
+  ];
+  for (let c = 0; c < corners.length; c++) {
+    const [cx, cy, dx, dy] = corners[c];
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + dx * bLen, cy);
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx, cy + dy * bLen);
+  }
   ctx.stroke();
 
-  // Solid finger joints & fingertips without glow
-  for (let g = 1; g < FINGER_GROUPS.length; g++) {
-    const grp = FINGER_GROUPS[g];
-    for (let j = 0; j < grp.joints.length; j++) {
-      const idx = grp.joints[j];
-      const isTip = TIPS.has(idx);
-      const r = isTip ? 4.2 : 3;
-
-      ctx.fillStyle = grp.color;
-      ctx.beginPath();
-      ctx.arc(pts[idx].x, pts[idx].y, r, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (isTip) {
-        ctx.strokeStyle = '#0e1116';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-      }
-    }
+  // Outlined skeletal bones (7px dark outline -> 3px Mint/Violet stroke)
+  ctx.beginPath();
+  for (let e = 0; e < CONNECTIONS.length; e++) {
+    const [a, b] = CONNECTIONS[e];
+    ctx.moveTo(pts[a].x, pts[a].y);
+    ctx.lineTo(pts[b].x, pts[b].y);
   }
+  ctx.strokeStyle = DARK;
+  ctx.lineWidth = 7;
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.stroke();
 
-  // Steady confidence + gesture badge near wrist
+  // 3-layer concentric bullseye landmarks (5px dark -> 3px color -> 1.2px white)
+  ctx.fillStyle = DARK;
+  ctx.beginPath();
+  for (let i = 0; i < 21; i++) {
+    ctx.moveTo(pts[i].x + 5, pts[i].y);
+    ctx.arc(pts[i].x, pts[i].y, 5, 0, Math.PI * 2);
+  }
+  ctx.fill();
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 21; i++) {
+    ctx.moveTo(pts[i].x + 3, pts[i].y);
+    ctx.arc(pts[i].x, pts[i].y, 3, 0, Math.PI * 2);
+  }
+  ctx.fill();
+
+  ctx.fillStyle = WHITE;
+  ctx.beginPath();
+  for (let i = 0; i < 21; i++) {
+    ctx.moveTo(pts[i].x + 1.2, pts[i].y);
+    ctx.arc(pts[i].x, pts[i].y, 1.2, 0, Math.PI * 2);
+  }
+  ctx.fill();
+
+  // Crisp handedness + gesture + real confidence HUD chip
   if (showLabels) {
     const realPct = Math.round((hand.realScore ?? hand.score ?? 0) * 100);
-    const side = hand.handedness ? hand.handedness[0] : 'H';
-    const gestureTxt = hand.gesture ? ` · ${hand.gesture}` : '';
-    const tag = `${side} · REAL ${realPct}%${gestureTxt}`;
-    ctx.font = '700 11px system-ui, -apple-system, sans-serif';
-    const tw = ctx.measureText(tag).width + 14;
-    const lx = Math.max(rect.x + 6, Math.min(pts[0].x - tw * 0.5, rect.x + rect.w - tw - 6));
-    const ly = Math.min(pts[0].y + 14, rect.y + rect.h - 24);
-
-    ctx.fillStyle = 'rgba(14, 17, 22, 0.85)';
-    ctx.strokeStyle = 'rgba(216, 222, 233, 0.35)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(lx, ly, tw, 18, 6);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#eceff4';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(tag, lx + 7, ly + 9.5);
+    const side = hand.handedness || 'Hand';
+    const label = `${side}  /  ${hand.gesture || '...'}  ·  ${realPct}%`;
+    const chipY = loY - 30 >= rect.y + 8 ? loY - 30 : hiY + 8;
+    drawChip(ctx, label, loX, chipY, color, rect);
   }
 
   ctx.restore();
@@ -197,8 +164,12 @@ export function renderCameraPane(ctx, canvasW, canvasH, videoEl, mediaW, mediaH,
   ctx.fillRect(0, 0, canvasW, canvasH);
 
   const rect = computeContainRect(canvasW, canvasH, mediaW, mediaH);
+  const frameSource = opts.syncedFrame || videoEl;
+  const hasSource = Boolean(
+    opts.syncedFrame || (videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0)
+  );
 
-  if (videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+  if (hasSource) {
     ctx.save();
     if (opts.lightBoost > 1.02) {
       const contrast = 1 + (opts.lightBoost - 1) * 0.45;
@@ -207,9 +178,9 @@ export function renderCameraPane(ctx, canvasW, canvasH, videoEl, mediaW, mediaH,
     if (opts.mirror) {
       ctx.translate(rect.x + rect.w, rect.y);
       ctx.scale(-1, 1);
-      ctx.drawImage(videoEl, 0, 0, rect.w, rect.h);
+      ctx.drawImage(frameSource, 0, 0, rect.w, rect.h);
     } else {
-      ctx.drawImage(videoEl, rect.x, rect.y, rect.w, rect.h);
+      ctx.drawImage(frameSource, rect.x, rect.y, rect.w, rect.h);
     }
     ctx.restore();
   }

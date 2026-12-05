@@ -368,14 +368,27 @@ async function processLoop() {
         lastNormalInferMs = rawInferMs;
       }
 
-      postMessage({
-        type: 'hands',
-        hands,
-        nowMs: safeTs,
-        inferMs,
-        fw,
-        fh,
-      });
+      let syncedFrame = null;
+      try {
+        if (typeof frame.clone === 'function') {
+          syncedFrame = frame.clone();
+        }
+      } catch {
+        syncedFrame = null;
+      }
+
+      postMessage(
+        {
+          type: 'hands',
+          hands,
+          syncedFrame,
+          nowMs: safeTs,
+          inferMs,
+          fw,
+          fh,
+        },
+        syncedFrame ? [syncedFrame] : []
+      );
     } finally {
       frame.close();
     }
@@ -527,6 +540,7 @@ self.onmessage = async (ev) => {
       postMessage({
         type: 'hands',
         hands,
+        syncedFrame: null,
         nowMs: safeTs,
         inferMs,
         fw,

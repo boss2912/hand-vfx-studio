@@ -1,3 +1,5 @@
+import { classifyGesture } from './gestureClassifier.js';
+
 const FINGER_CHAINS = [
   { name: 'thumb', indices: [1, 2, 3, 4] },
   { name: 'index', indices: [5, 6, 7, 8] },
@@ -68,52 +70,6 @@ function computeJointAngleScore(metricLm, use3D) {
     }
   }
   return clamp01(1 - sharpInversions * 0.25);
-}
-
-function classifyFingerStates(lm, aspect, screenPalmScale) {
-  const thumbExtended =
-    distAspect(lm[4], lm[17], aspect) > distAspect(lm[3], lm[17], aspect) * 1.12;
-
-  const states = {
-    thumb: thumbExtended,
-    index:
-      distAspect(lm[8], lm[0], aspect) > distAspect(lm[6], lm[0], aspect) * 1.12 &&
-      distAspect(lm[8], lm[5], aspect) > distAspect(lm[6], lm[5], aspect) * 1.08,
-    middle:
-      distAspect(lm[12], lm[0], aspect) > distAspect(lm[10], lm[0], aspect) * 1.12 &&
-      distAspect(lm[12], lm[9], aspect) > distAspect(lm[10], lm[9], aspect) * 1.08,
-    ring:
-      distAspect(lm[16], lm[0], aspect) > distAspect(lm[14], lm[0], aspect) * 1.12 &&
-      distAspect(lm[16], lm[13], aspect) > distAspect(lm[14], lm[13], aspect) * 1.08,
-    pinky:
-      distAspect(lm[20], lm[0], aspect) > distAspect(lm[18], lm[0], aspect) * 1.12 &&
-      distAspect(lm[20], lm[17], aspect) > distAspect(lm[18], lm[17], aspect) * 1.08,
-  };
-
-  let extendedCount = 0;
-  if (states.thumb) extendedCount++;
-  if (states.index) extendedCount++;
-  if (states.middle) extendedCount++;
-  if (states.ring) extendedCount++;
-  if (states.pinky) extendedCount++;
-
-  const pinchDist = distAspect(lm[4], lm[8], aspect) / Math.max(screenPalmScale, 1e-6);
-  let gesture;
-  if (pinchDist < 0.36 && extendedCount <= 3) {
-    gesture = 'PINCH';
-  } else if (extendedCount === 0) {
-    gesture = 'FIST (0)';
-  } else if (extendedCount === 1 && states.index) {
-    gesture = 'POINT (1)';
-  } else if (extendedCount === 2 && states.index && states.middle && !states.ring && !states.pinky) {
-    gesture = 'PEACE (2)';
-  } else if (extendedCount === 5) {
-    gesture = 'OPEN (5)';
-  } else {
-    gesture = `${extendedCount} FINGERS`;
-  }
-
-  return { fingerStates: states, extendedCount, gesture };
 }
 
 /**
@@ -271,7 +227,12 @@ export function validateAndAnalyzeHand(hand, aspect = 16 / 9, options = {}) {
     };
   }
 
-  const { fingerStates, extendedCount, gesture } = classifyFingerStates(lm, aspect, screenPalmScale);
+  const { fingerStates, extendedCount, gesture } = classifyGesture(
+    use3D ? hand.worldLandmarks : null,
+    lm,
+    aspect,
+    screenPalmScale
+  );
 
   return {
     isRealHand: true,

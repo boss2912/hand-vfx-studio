@@ -1,28 +1,38 @@
-import { LandmarkSmoother } from './oneEuroFilter.js';
+import { GestureLatch } from './gestureClassifier.js';
 import { validateAndAnalyzeHand } from './handValidator.js';
 
 export const SMOOTHING_PRESETS = {
-  0: { label: 'Raw', minCutoff: 999, beta: 0, dCutoff: 6.0 },
-  1: { label: 'Snap', minCutoff: 14.0, beta: 6.0, dCutoff: 5.0 },
-  2: { label: 'Balanced', minCutoff: 5.5, beta: 2.2, dCutoff: 4.5 },
-  3: { label: 'Steady', minCutoff: 2.0, beta: 0.6, dCutoff: 3.5 },
+  0: { label: 'Raw', tauStill: 0.0001, tauMove: 0.0001, motionThreshold: 0.025 },
+  1: { label: 'Snap', tauStill: 0.025, tauMove: 0.004, motionThreshold: 0.025 },
+  2: { label: 'Balanced', tauStill: 0.045, tauMove: 0.008, motionThreshold: 0.025 },
+  3: { label: 'Steady', tauStill: 0.08, tauMove: 0.018, motionThreshold: 0.03 },
 };
 
 const CONFIRM_REQUIRED = 1;
 const MATCH_MAX_DIST = 0.55;
 const SINGLE_HAND_MATCH_DIST = 0.8;
 const ORPHAN_HOLD_MS = 95;
+const PALM_ANCHOR_INDICES = [0, 5, 9, 17];
 
 function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
+/**
+ * Computes 4-point palm centroid ([0, 5, 9, 17]) matching chrisoh.zip/hand-tracking-model
+ * so cross-hand assignment stays rock-steady when fingers flex.
+ */
 function computeAnchor(landmarks) {
-  const wrist = landmarks[0];
-  const midMcp = landmarks[9];
+  let sx = 0;
+  let sy = 0;
+  for (let i = 0; i < PALM_ANCHOR_INDICES.length; i++) {
+    const p = landmarks[PALM_ANCHOR_INDICES[i]];
+    sx += p.x;
+    sy += p.y;
+  }
   return {
-    x: (wrist.x + midMcp.x) * 0.5,
-    y: (wrist.y + midMcp.y) * 0.5,
+    x: sx * 0.25,
+    y: sy * 0.25,
   };
 }
 
@@ -34,12 +44,21 @@ function computeTemporalScore(prevAnchor, nextAnchor) {
   return 1.0 - ((jump - 0.45) / 0.35) * 0.75;
 }
 
+function pairCost(slot, candidate, maxMatchDist) {
+  let dist = Math.hypot(candidate.anchor.x - slot.anchor.x, candidate.anchor.y - slot.anchor.y);
+  if (slot.handedness && candidate.hand.handedness && slot.handedness === candidate.hand.handedness) {
+    dist *= 0.85;
+  }
+  return dist < maxMatchDist ? dist : Infinity;
+}
+
 /**
  * Maintains up to 2 spatially matched hand slots with 5-layer anatomical + RGB validation,
- * One-Euro adaptive filtering, velocity lead prediction, and adaptive anti-flicker hold.
+ * two-regime exponential smoothing (tauStill=0.025s vs tauMove=0.004s), GestureLatch,
+ * optimal permutation slot assignment, and optional velocity lead.
  */
 export class HandTrackStabilizer {
-  constructor(smoothingLevel = 1, predictLead = true, useRgbFilter = true) {
+  constructor(smoothingLevel = 1, predictLead = false, useRgbFilter = true) {
     this.smoothingLevel = smoothingLevel;
     this.predictLead = predictLead;
     this.useRgbFilter = useRgbFilter;
@@ -47,7 +66,6 @@ export class HandTrackStabilizer {
     this.rejectedCount = 0;
     this.lastRejectReason = null;
 
-    const preset = SMOOTHING_PRESETS[smoothingLevel] || SMOOTHING_PRESETS[1];
     this.slots = [0, 1].map((slotId) => ({
       slotId,
       active: false,
@@ -64,18 +82,14 @@ export class HandTrackStabilizer {
       fingerStates: null,
       extendedCount: 0,
       gesture: '',
+      gestureLatch: new GestureLatch(160, 350),
       landmarks: null,
       velocities: null,
-      smoother: new LandmarkSmoother(preset),
     }));
   }
 
   setSmoothingLevel(level) {
     this.smoothingLevel = level;
-    const preset = SMOOTHING_PRESETS[level] || SMOOTHING_PRESETS[1];
-    for (let i = 0; i < this.slots.length; i++) {
-      this.slots[i].smoother.setParams(preset);
-    }
   }
 
   setPredictLead(enabled) {
@@ -106,7 +120,8 @@ export class HandTrackStabilizer {
       this.slots[i].velocities = null;
       this.slots[i].layers = null;
       this.slots[i].rgbMetrics = null;
-      this.slots[i].smoother.reset();
+      this.slots[i].gesture = '';
+      this.slots[i].gestureLatch.reset();
     }
   }
 
@@ -132,54 +147,78 @@ export class HandTrackStabilizer {
       });
     }
 
-    const usedCandidates = new Set();
-    const matchedSlots = new Set();
-    let activeSlotCount = 0;
+    const activeSlotIndices = [];
     for (let s = 0; s < this.slots.length; s++) {
       const slot = this.slots[s];
       if (slot.active && nowMs - slot.lastSeenMs <= holdWindow) {
-        activeSlotCount++;
+        activeSlotIndices.push(s);
       }
     }
+
     const maxMatchDist =
-      candidates.length === 1 && activeSlotCount === 1 ? SINGLE_HAND_MATCH_DIST : MATCH_MAX_DIST;
+      candidates.length === 1 && activeSlotIndices.length === 1 ? SINGLE_HAND_MATCH_DIST : MATCH_MAX_DIST;
 
-    // 1. Match active/pending slots first with hysteresis + L5 temporal continuity
-    for (let s = 0; s < this.slots.length; s++) {
-      const slot = this.slots[s];
-      if (!slot.active || nowMs - slot.lastSeenMs > holdWindow) continue;
+    // 1. Optimal global 1-to-1 permutation assignment across active slots (prevents L/R swaps)
+    const assignedSlotForCand = new Array(candidates.length).fill(-1);
+    if (candidates.length > 0 && activeSlotIndices.length > 0) {
+      let bestCost = Infinity;
+      let bestAssign = new Array(candidates.length).fill(-1);
 
-      let bestIdx = -1;
-      let bestCost = maxMatchDist;
-      for (let d = 0; d < candidates.length; d++) {
-        if (usedCandidates.has(d)) continue;
-        const cand = candidates[d];
-        let dist = Math.hypot(cand.anchor.x - slot.anchor.x, cand.anchor.y - slot.anchor.y);
-        if (slot.handedness && cand.hand.handedness && slot.handedness === cand.hand.handedness) {
-          dist *= 0.85;
+      if (candidates.length === 1) {
+        for (let a = 0; a < activeSlotIndices.length; a++) {
+          const sIdx = activeSlotIndices[a];
+          const cost = pairCost(this.slots[sIdx], candidates[0], maxMatchDist);
+          if (cost < bestCost) {
+            bestCost = cost;
+            bestAssign = [sIdx];
+          }
         }
-        if (dist < bestCost) {
-          bestCost = dist;
-          bestIdx = d;
+      } else {
+        // Up to 2 candidates vs up to 2 active slots: test all valid permutations + unmatched fallback
+        const slotOptions = [-1, ...activeSlotIndices];
+        for (let i = 0; i < slotOptions.length; i++) {
+          for (let j = 0; j < slotOptions.length; j++) {
+            const s0 = slotOptions[i];
+            const s1 = slotOptions[j];
+            if (s0 !== -1 && s0 === s1) continue;
+            const c0 = s0 === -1 ? maxMatchDist : pairCost(this.slots[s0], candidates[0], maxMatchDist);
+            const c1 = s1 === -1 ? maxMatchDist : pairCost(this.slots[s1], candidates[1], maxMatchDist);
+            if (!Number.isFinite(c0) || !Number.isFinite(c1)) continue;
+            const total = c0 + c1;
+            if (total < bestCost) {
+              bestCost = total;
+              bestAssign = [s0, s1];
+            }
+          }
         }
       }
 
-      if (bestIdx !== -1) {
-        usedCandidates.add(bestIdx);
-        const temporalScore = computeTemporalScore(slot.anchor, candidates[bestIdx].anchor);
-        const analysis = validateAndAnalyzeHand(candidates[bestIdx].hand, aspect, {
-          isAlreadyTracked: true,
-          useRgbFilter: this.useRgbFilter,
-          temporalScore,
-        });
-        if (analysis.isRealHand) {
-          matchedSlots.add(s);
-          slot.orphaned = false;
-          this.applyToSlot(slot, candidates[bestIdx], analysis, nowMs);
-        } else {
-          this.rejectedCount++;
-          this.lastRejectReason = analysis.reason;
-        }
+      for (let d = 0; d < candidates.length; d++) {
+        assignedSlotForCand[d] = bestAssign[d] ?? -1;
+      }
+    }
+
+    const matchedSlots = new Set();
+    const usedCandidates = new Set();
+
+    for (let d = 0; d < candidates.length; d++) {
+      const sIdx = assignedSlotForCand[d];
+      if (sIdx === -1) continue;
+      usedCandidates.add(d);
+      const slot = this.slots[sIdx];
+      const temporalScore = computeTemporalScore(slot.anchor, candidates[d].anchor);
+      const analysis = validateAndAnalyzeHand(candidates[d].hand, aspect, {
+        isAlreadyTracked: true,
+        useRgbFilter: this.useRgbFilter,
+        temporalScore,
+      });
+      if (analysis.isRealHand) {
+        matchedSlots.add(sIdx);
+        slot.orphaned = false;
+        this.applyToSlot(slot, candidates[d], analysis, nowMs);
+      } else {
+        this.rejectedCount++;
+        this.lastRejectReason = analysis.reason;
       }
     }
 
@@ -205,7 +244,7 @@ export class HandTrackStabilizer {
         slot.orphaned = false;
         slot.reversalDamp = 1;
         slot.velocities = null;
-        slot.smoother.reset();
+        slot.gestureLatch.reset();
         matchedSlots.add(s);
         spawnedNewSlot = true;
         this.applyToSlot(slot, candidates[d], analysis, nowMs);
@@ -224,7 +263,8 @@ export class HandTrackStabilizer {
           slot.orphaned = false;
           slot.landmarks = null;
           slot.velocities = null;
-        } else if (candidates.length < activeSlotCount) {
+          slot.gestureLatch.reset();
+        } else if (candidates.length < activeSlotIndices.length) {
           slot.orphaned = true;
         }
       }
@@ -234,11 +274,35 @@ export class HandTrackStabilizer {
   applyToSlot(slot, candidate, analysis, nowMs) {
     const { hand, anchor } = candidate;
     const rawDtSec = slot.lastSeenMs > 0 ? (nowMs - slot.lastSeenMs) / 1000 : 1 / 60;
-    const dtSec = Math.min(Math.max(rawDtSec, 0.008), 0.25);
+    const dtSec = Math.min(Math.max(rawDtSec, 0.001), 0.25);
     const prevLandmarks = slot.landmarks;
 
-    const filtered =
-      this.smoothingLevel === 0 ? hand.landmarks : slot.smoother.filter(hand.landmarks, dtSec);
+    // Two-regime adaptive exponential smoothing from chrisoh.zip/hand-tracking-model:
+    // silky smooth on static jitter (tauStill=0.025s), ~99.97% instant lock on motion (tauMove=0.004s)
+    const preset = SMOOTHING_PRESETS[this.smoothingLevel] || SMOOTHING_PRESETS[1];
+    let filtered;
+    if (!prevLandmarks || this.smoothingLevel === 0) {
+      filtered = hand.landmarks.map((p) => ({ x: p.x, y: p.y, z: p.z ?? 0 }));
+    } else {
+      let motionSum = 0;
+      for (let i = 0; i < 21; i++) {
+        motionSum += Math.hypot(hand.landmarks[i].x - prevLandmarks[i].x, hand.landmarks[i].y - prevLandmarks[i].y);
+      }
+      const motion = motionSum / 21;
+      const tau = motion < preset.motionThreshold ? preset.tauStill : preset.tauMove;
+      const alpha = 1 - Math.exp(-dtSec / Math.max(tau, 1e-4));
+
+      filtered = new Array(21);
+      for (let i = 0; i < 21; i++) {
+        const p = hand.landmarks[i];
+        const prev = prevLandmarks[i];
+        filtered[i] = {
+          x: prev.x + alpha * (p.x - prev.x),
+          y: prev.y + alpha * (p.y - prev.y),
+          z: prev.z + alpha * ((p.z ?? 0) - prev.z),
+        };
+      }
+    }
 
     const velocities = new Array(21);
     let anyReversal = false;
@@ -269,6 +333,8 @@ export class HandTrackStabilizer {
       slot.reversalDamp = 1;
     }
 
+    const latchedGesture = slot.gestureLatch.update(analysis.gesture, nowMs);
+
     slot.confirmFrames = slot.active ? slot.confirmFrames + 1 : 1;
     slot.active = true;
     slot.orphaned = false;
@@ -281,7 +347,7 @@ export class HandTrackStabilizer {
     slot.rgbMetrics = analysis.rgbMetrics;
     slot.fingerStates = analysis.fingerStates;
     slot.extendedCount = analysis.extendedCount;
-    slot.gesture = analysis.gesture;
+    slot.gesture = latchedGesture || analysis.gesture || '';
     slot.landmarks = filtered;
     slot.velocities = velocities;
   }
@@ -304,6 +370,7 @@ export class HandTrackStabilizer {
         slot.orphaned = false;
         slot.landmarks = null;
         slot.velocities = null;
+        slot.gestureLatch.reset();
         continue;
       }
 

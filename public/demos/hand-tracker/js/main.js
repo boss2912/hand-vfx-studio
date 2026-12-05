@@ -36,7 +36,7 @@ const DEFAULTS = {
   delegate: 'GPU',
   maxHands: 2,
   useRgbFilter: true,
-  predictLead: true,
+  predictLead: false,
   mirror: true,
 };
 
@@ -44,6 +44,7 @@ const state = {
   ...DEFAULTS,
   mediaW: 1280,
   mediaH: 720,
+  syncedFrame: null,
   lastInferMs: 0,
   frameCount: 0,
   fps: 0,
@@ -113,7 +114,21 @@ if (typeof ResizeObserver !== 'undefined') {
   ro.observe(skeletonCanvas);
 }
 
+function releaseSyncedFrame() {
+  if (state.syncedFrame) {
+    try {
+      state.syncedFrame.close?.();
+    } catch {
+      // ignore closed frame race
+    }
+    state.syncedFrame = null;
+  }
+}
+
 function syncVisibilityPause() {
+  if (document.hidden) {
+    releaseSyncedFrame();
+  }
   if (!worker) return;
   worker.postMessage({ type: 'pause', paused: document.hidden });
 }
@@ -230,6 +245,7 @@ resetBtn.addEventListener('click', () => {
   stabilizer.setUseRgbFilter(state.useRgbFilter);
   stabilizer.setPredictLead(state.predictLead);
   stabilizer.reset();
+  releaseSyncedFrame();
   updateControlsUI();
   if (prevDelegate !== state.delegate) {
     statEngineEl.textContent = 'Switching...';
@@ -280,6 +296,11 @@ async function startCameraAndTracker() {
         if (msg.fw > 0 && msg.fh > 0) {
           state.mediaW = msg.fw;
           state.mediaH = msg.fh;
+        }
+        if (msg.syncedFrame) {
+          releaseSyncedFrame();
+          state.syncedFrame = msg.syncedFrame;
+          document.documentElement.dataset.syncedFrame = '1';
         }
         const now = performance.now();
         state.detCount++;
@@ -384,6 +405,7 @@ function renderLoop(nowMs) {
   renderCameraPane(cameraCtx, camSize.w, camSize.h, videoEl, state.mediaW, state.mediaH, renderHands, {
     mirror: state.mirror,
     lightBoost: state.lightBoost,
+    syncedFrame: state.syncedFrame,
   });
 
   renderSkeletonPane(skeletonCtx, skelSize.w, skelSize.h, state.mediaW, state.mediaH, renderHands, {
@@ -395,6 +417,7 @@ function renderLoop(nowMs) {
 }
 
 window.addEventListener('beforeunload', () => {
+  releaseSyncedFrame();
   try {
     worker?.postMessage({ type: 'dispose' });
     worker?.terminate();
